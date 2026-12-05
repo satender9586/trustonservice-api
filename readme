@@ -1,0 +1,5 @@
+# routes
+
+auth routes
+
+api/v1/auth/register -> {"firstname" :"Satender" , "lastname:"kumar",phone :"9810411724" , role:"customer"}
