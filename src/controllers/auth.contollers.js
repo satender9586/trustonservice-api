@@ -1,8 +1,5 @@
-const mongoose = require("mongoose");
+const {UserSchema} = require("../models/user.model");
 
-const userSchema = new mongoose.Schema({
-    
-})
+const UserRegister = () => {}
 
-
-module.exports = mongoose.model("User", userSchema);
+module.exports = { UserRegister };
