@@ -1,5 +1,65 @@
+const ApiError = require("../utils/ApiError");
+const ApiResponse = require("../utils/ApiResponse");
 const {UserSchema} = require("../models/user.model");
 
-const UserRegister = () => {}
+// user register 
+const UserRegister = async (req, res) => {
+    const { firstname, lastname, email, password, phone, role } = req.body;
+    const roleValue = role ? role.toLowerCase() : "customer";
+     
+    try {
 
-module.exports = { UserRegister };
+        const isAllFieldsPresent = [firstname, email, password, phone].every(field => field && field.toLowerCase().trim() != "")
+
+        if(!isAllFieldsPresent){
+            return res.status(400).json(new ApiError(400, "All fields are required", []));
+        }
+
+        const user = new UserSchema({
+            firstname,
+            lastname,
+            email,
+            password,
+            phone,
+            role: roleValue
+        });
+
+        const savedUser = await user.save();
+        return res.status(201).json(new ApiResponse(201, "User registered successfully", savedUser));
+
+
+    } catch (error) {
+        return res.status(400).json(new ApiError(400, "Failed to register user", [error.message]));
+    }
+}
+
+// login user
+const UserLogin = async (req, res) => {
+    const {email, password} = req.body;
+    try {
+        const isAllFieldsPresent = [email, password].every(field => field && field.toLowerCase().trim() != "")
+        
+        if(!isAllFieldsPresent){
+            return res.status(400).json(new ApiError(400, "Email and password are required", []));
+        }
+
+        const user = await UserSchema.findOne({email});
+        if(!user){
+            return res.status(404).json(new ApiError(404, "User not found", []));
+        }
+
+        // validate password
+        const isPasswordValid = await  user.password === password;
+        if(!isPasswordValid){
+            return res.status(401).json(new ApiError(401, "Invalid password", []));
+        }
+
+        return res.status(200).json(new ApiResponse(200, "User logged in successfully", user));
+
+    }catch (error){
+        return res.status(400).json(new ApiError(400, "Failed to login user", [error.message]));
+    }
+
+}
+
+module.exports = { UserRegister, UserLogin };
