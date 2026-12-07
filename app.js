@@ -3,6 +3,7 @@ const app = express();
 require('dotenv').config();
 const connectDB = require('./src/config/DB.connection');
 const cors = require('cors');
+const cookieParser = require('cookie-parser');
 const authRoutes = require('./src/routes/auth.routes');
 
 // Connect to MongoDB
@@ -12,6 +13,7 @@ connectDB();
 // Middleware for parsing JSON and enabling CORS
 app.use(express.json());
 app.use(cors());
+app.use(cookieParser());
 
 // Routes
 app.use('/api/v1/auth', authRoutes);

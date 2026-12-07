@@ -2,6 +2,7 @@ const ApiError = require("../utils/ApiError");
 const ApiResponse = require("../utils/ApiResponse");
 const { UserSchema } = require("../models/user.model");
 const { hashPasswordGenerator , comparePassword } = require("../utils/HashPasswordGenerator");
+const { generateAuthTokenWithRefreshToken } = require("../utils/Tokens")
 const bcrypt = require("bcrypt");
 
 
@@ -67,6 +68,25 @@ const UserLogin = async (req, res) => {
         if(!isPasswordValid){
             return res.status(401).json(new ApiError(401, "Invalid password", []));
         }
+
+        // generate tokens 
+        const { accessToken, refreshToken } = await generateAuthTokenWithRefreshToken(user)
+
+        // set refresh token in cookie
+        res.cookie("refreshToken", refreshToken, {
+            httpOnly: true,
+            secure: true,
+            sameSite: "strict",
+            maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+        });
+
+        // set access token in cookie
+        res.cookie("accessToken", accessToken, {
+            httpOnly: true,
+            secure: true,
+            sameSite: "strict",
+            maxAge: 1 * 60 * 60 * 1000 // 1 hour
+        });
 
         return res.status(200).json(new ApiResponse(200, "User logged in successfully", user));
 
