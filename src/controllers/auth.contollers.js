@@ -1,6 +1,9 @@
 const ApiError = require("../utils/ApiError");
 const ApiResponse = require("../utils/ApiResponse");
-const {UserSchema} = require("../models/user.model");
+const { UserSchema } = require("../models/user.model");
+const { hashPasswordGenerator , comparePassword } = require("../utils/HashPasswordGenerator");
+const bcrypt = require("bcrypt");
+
 
 // user register 
 const UserRegister = async (req, res) => {
@@ -15,11 +18,22 @@ const UserRegister = async (req, res) => {
             return res.status(400).json(new ApiError(400, "All fields are required", []));
         }
 
+        // check if user alrady exists
+        const existingUser = await UserSchema.findOne({email});
+
+        if(existingUser){
+            return res.status(409).json(new ApiError(409, "User already exists", [existingUser.email]));
+        }
+
+        // has password
+
+        const hashPassword = await hashPasswordGenerator(password);
+
         const user = new UserSchema({
             firstname,
             lastname,
             email,
-            password,
+            password:hashPassword,
             phone,
             role: roleValue
         });
@@ -49,7 +63,7 @@ const UserLogin = async (req, res) => {
         }
 
         // validate password
-        const isPasswordValid = await  user.password === password;
+        const isPasswordValid = await comparePassword(password, user.password);
         if(!isPasswordValid){
             return res.status(401).json(new ApiError(401, "Invalid password", []));
         }

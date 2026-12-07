@@ -6,7 +6,7 @@ const cors = require('cors');
 const authRoutes = require('./src/routes/auth.routes');
 
 // Connect to MongoDB
-// connectDB();
+connectDB();
 
 
 // Middleware for parsing JSON and enabling CORS
