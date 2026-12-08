@@ -7,7 +7,7 @@ const bcrypt = require("bcrypt");
 
 
 // user register 
-const UserRegister = async (req, res) => {
+const userRegister = async (req, res) => {
     const { firstname, lastname, email, password, phone, role } = req.body;
     const roleValue = role ? role.toLowerCase() : "customer";
      
@@ -49,7 +49,7 @@ const UserRegister = async (req, res) => {
 }
 
 // login user
-const UserLogin = async (req, res) => {
+const userLogin = async (req, res) => {
     const {email, password} = req.body;
     try {
         const isAllFieldsPresent = [email, password].every(field => field && field.toLowerCase().trim() != "")
@@ -97,7 +97,7 @@ const UserLogin = async (req, res) => {
 }
 
 // logout user
-const UserLogout = async (req, res) =>{
+const userLogout = async (req, res) =>{
     try {
         // clear the cookies
         res.clearCookie("refreshToken");
@@ -110,7 +110,7 @@ const UserLogout = async (req, res) =>{
 }
 
 // refresh token
-const RefreshToken = async (req, res) => {
+const refreshToken = async (req, res) => {
     const refreshToken = req.cookies.refreshToken;
     if(!refreshToken){
         return res.status(401).json(new ApiError(401, "Refresh token not found", []));
@@ -141,6 +141,6 @@ const RefreshToken = async (req, res) => {
     }
 }
 
-module.exports = { UserRegister, UserLogin, UserLogout, RefreshToken };
+module.exports = { userRegister, userLogin, userLogout, refreshToken };
 
 

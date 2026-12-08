@@ -94,7 +94,7 @@ const ServiceSchema = new mongoose.Schema({
 
 
 
-const Category = mongoose.model("Category", CategorySchema);
-const Service = mongoose.model("Service", ServiceSchema);
+const category = mongoose.model("Category", CategorySchema);
+const service = mongoose.model("Service", ServiceSchema);
 
-module.exports = { Category, Service };
+module.exports = { category, service };
