@@ -4,7 +4,7 @@ const ApiResponse = require("../utils/ApiResponse");
 
 // create lead
 const createLead = async (req, res) => {
-    const { firstname, lastname, email, phone, status, category, services, description } = req.body;
+    const { firstname, lastname, email, phone, category, services, description } = req.body;
 
     try {
         // check required field are exists
@@ -19,7 +19,6 @@ const createLead = async (req, res) => {
             lastname,
             email,
             phone,
-            status,
             category,
             services,
             description

@@ -4,3 +4,5 @@ auth routes
 
 api/v1/auth/register -> {"firstname" :"Satender" , "lastname:"kumar",phone :"9810411724" , role:"customer"}
 api/v1/auth/login -> {"email:"test@gmail.com", password:"123456"}
+api/v1/auth/logout -> logout 
+api/v1/public/leads/create-lead -> { firstname:"raju", lastname:"thakur", email: "test@gmail.com", phone:"981033334, category:"id", services:"id", description:"dec"}

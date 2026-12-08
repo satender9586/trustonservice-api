@@ -41,6 +41,9 @@ const ServiceSchema = new mongoose.Schema({
         trim: true,
         lowercase: true
     },
+    slug: {
+        type: String,
+    },
     description: {
         type: String,
         trim: true
@@ -93,8 +96,5 @@ const ServiceSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 
-
-const category = mongoose.model("Category", CategorySchema);
-const service = mongoose.model("Service", ServiceSchema);
-
-module.exports = { category, service };
+module.exports=mongoose.Schema("Category", CategorySchema);
+module.exports= mongoose.Schema("Service", ServiceSchema)

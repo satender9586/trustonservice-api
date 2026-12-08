@@ -1,11 +1,9 @@
 const app = require("express")
 const router = app.Router()
-const { createLead,
-    //  getAllLeads, getLeadById, updateLead, deleteLead 
-    } = require("../controllers/lead.controllers");
+const { createLead} = require("../controllers/lead.controller")
 const authMiddleware = require("../middlewares/auth.middleware");
 
-router.post("/", createLead);
+router.post("/create-lead", createLead);
 // router.get("/", authMiddleware, getAllLeads);
 // router.get("/:id", authMiddleware, getLeadById);
 // router.put("/:id", authMiddleware, updateLead);
