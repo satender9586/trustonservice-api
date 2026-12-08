@@ -5,6 +5,7 @@ const connectDB = require('./src/config/DB.connection');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const authRoutes = require('./src/routes/auth.routes');
+const leadRoutes = require('./src/routes/lead.routes');
 
 // Connect to MongoDB
 connectDB();
@@ -17,6 +18,8 @@ app.use(cookieParser());
 
 // Routes
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/leads', leadRoutes);
+
 
 
 

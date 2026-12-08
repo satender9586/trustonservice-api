@@ -96,4 +96,51 @@ const UserLogin = async (req, res) => {
 
 }
 
-module.exports = { UserRegister, UserLogin };
+// logout user
+const UserLogout = async (req, res) =>{
+    try {
+        // clear the cookies
+        res.clearCookie("refreshToken");
+        res.clearCookie("accessToken");
+        return res.status(200).json(new ApiResponse(200, "User logged out successfully", []));
+    }
+    catch(error){
+        return res.status(400).json(new ApiError(400, "Failed to logout user", [error.message]));
+    }
+}
+
+// refresh token
+const RefreshToken = async (req, res) => {
+    const refreshToken = req.cookies.refreshToken;
+    if(!refreshToken){
+        return res.status(401).json(new ApiError(401, "Refresh token not found", []));
+    }
+
+    try {
+        const { accessToken, refreshToken: newRefreshToken } = await generateAuthTokenWithRefreshToken(refreshToken);
+
+        // set new refresh token in cookie
+        res.cookie("refreshToken", newRefreshToken, {
+            httpOnly: true,
+            secure: true,
+            sameSite: "strict",
+            maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+        });
+
+        // set new access token in cookie
+        res.cookie("accessToken", accessToken, {
+            httpOnly: true,
+            secure: true,
+            sameSite: "strict",
+            maxAge: 1 * 60 * 60 * 1000 // 1 hour
+        });
+
+        return res.status(200).json(new ApiResponse(200, "Token refreshed successfully", []));
+    } catch (error) {
+        return res.status(400).json(new ApiError(400, "Failed to refresh token", [error.message]));
+    }
+}
+
+module.exports = { UserRegister, UserLogin, UserLogout, RefreshToken };
+
+

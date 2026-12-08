@@ -49,7 +49,7 @@ const UserSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
       enum: {
-        values: ["admin", "customer", "employee"],
+        values: ["admin", "manager" , "customer", "employee"],
         message: "{VALUE} is not a valid role",
       },
       default: "customer",

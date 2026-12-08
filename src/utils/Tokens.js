@@ -32,7 +32,7 @@ const verifyAuthToken = async (token) => {
     try{
         return jsonwebToken.verify(token, process.env.JWT_SECRET);
     }catch (error){
-        throw new Error("Invalid auth token");
+        throw new Error("Invalid auth token OR token expired");
     }
 }
 
