@@ -44,15 +44,6 @@ const verifyRefreshToken = async (token) => {
     }
 }
 
-const decodeToken = async (token) => {
-    try{
-        return jsonwebToken.decode(token);
-    }catch (error){
-        throw new Error("Failed to decode token");
-    }   
-}
-
-
 const generateAuthTokenWithRefreshToken = async (user) => {
     try {
         const accessToken = await generateAuthToken(user);

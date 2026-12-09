@@ -8,11 +8,9 @@ const AddressSchema = mongoose.Schema({
     },
     line: {
         type : String,
-        required: true
     },
     area: {
         type:String,
-        required: true
     },
     city: {
         type : String

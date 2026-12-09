@@ -34,5 +34,21 @@ const createLead = async (req, res) => {
 
 }
 
+// get all leads
+const getAllLeads = async (req, res) => {
+    try {
 
-module.exports = { createLead };
+        // get all leads
+        const leads = await LeadSchema.find()
+        if(!leads){
+            return res.status(404).json(new ApiError(400, "Leads does not exists", [error.message]));
+        }
+
+        return res.status(200).json(new ApiResponse(200, "leads retrive successfully!", leads))
+
+    }catch (error){
+         return res.status(400).json(new ApiError(400, "Failed to retrive all leads", [error.message]));
+    }
+}
+
+module.exports = { createLead , getAllLeads };
