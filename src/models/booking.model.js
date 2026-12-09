@@ -1,28 +1,5 @@
 const mongoose = require("mongoose")
 
-
-const AddressSchema = mongoose.Schema({
-    label: {
-        type:String,
-        enum:["office", "home"]
-    },
-    line: {
-        type : String,
-    },
-    area: {
-        type:String,
-    },
-    city: {
-        type : String
-    },
-    pincode: String,
-    isDefault: {
-        type: Boolean, default: false
-    }
-
-})
-
-
 const BookingSchema = mongoose.Schema({
     booking: {
         type: String,
@@ -50,7 +27,7 @@ const BookingSchema = mongoose.Schema({
     status: {
         type: string,
         enum: ["pending", "assigned", "accepted", "inprogress", "completed", "closed", "cancelled"],
-        default:"pending"
+        default:"pending",
     },
     servicename: String,
     warranty : Date,

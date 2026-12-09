@@ -17,6 +17,7 @@ const AddressSchema = mongoose.Schema({
         type : String
     },
     pincode: String,
+    address: String,
     isDefault: {
         type: Boolean, default: false
     }
@@ -44,18 +45,21 @@ const CustomerSchema = mongoose.Schema({
     email: {
         type: String,
         required: true,
-        trim:true
+        trim:true,
+        maxlength:40
     },
     address:[AddressSchema],
     lead: {
         type : mongoose.Schema.Types.ObjectId,
         ref:"Leads"
     },
-    bookings:{
-        type: String,
-    }
-
-
+    allbookings: [
+        {
+            type:mongoose.Schema.Types.ObjectId,
+            ref:"Booking",
+        }
+    ]
+   
 
 },{timestamps:true})
 

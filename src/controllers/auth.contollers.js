@@ -3,7 +3,6 @@ const ApiResponse = require("../utils/ApiResponse");
 const { UserSchema } = require("../models/user.model");
 const { hashPasswordGenerator , comparePassword } = require("../utils/HashPasswordGenerator");
 const { generateAuthTokenWithRefreshToken } = require("../utils/Tokens")
-const bcrypt = require("bcrypt");
 
 
 // user register 
@@ -140,6 +139,7 @@ const refreshToken = async (req, res) => {
         return res.status(400).json(new ApiError(400, "Failed to refresh token", [error.message]));
     }
 }
+
 
 module.exports = { userRegister, userLogin, userLogout, refreshToken };
 

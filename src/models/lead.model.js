@@ -39,6 +39,14 @@ const LeadSchema = new mongoose.Schema({
         ref: "Service",
         required: true
     },
+    statushistory:[
+        {
+            status:String,
+            message:{type: String, required:true},
+            changedby: {type:mongoose.Schema.Types.ObjectId},
+            date:{type:Date, default: Date.now}
+        }
+    ],
     description: {
         type: String,
         trim: true
