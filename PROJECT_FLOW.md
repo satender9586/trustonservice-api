@@ -1,122 +1,102 @@
-# Project Flow — TrustOnServices
+# Project Flow — TrustOnServices Home Service Management System
 
 Last reviewed: 16 December 2026
 
-This document tracks the implemented application flow, current data boundaries, and the next development steps. Update the status sections as features are completed.
+The product scope and target business rules follow `Home_Service_System_Design.pdf`. This file tracks what the API currently implements and how it maps to that design. Update it whenever routes, payloads, schemas, or workflow behavior change. See [README.md](README.md) for the implemented API route and payload reference.
 
 ## Project status
 
-The current checkout is a React, TypeScript, Vite, and Tailwind admin frontend. Core customer, service, employee, booking, and complaint screens are implemented as a browser-based prototype. The API server and database are not part of this checkout yet.
+This checkout is the Node.js, Express, and Mongoose API project. It connects to MongoDB and currently contains authentication routes, lead management, confirmed-lead-to-booking conversion, direct-call booking creation, and booking list/detail/update/delete routes. Booking routes are mounted under `/api/v1/bookings` and require a valid access token.
 
-The backend files shown in some IDE tabs (`app.js`, `src/models/*.model.js`, and `src/controllers/*`) are not currently present on disk in this repository. Treat model, controller, database, and API endpoint work as pending until those files are saved here.
+The attached design document is the long-term product reference: admin and employee panels, customer history, lead follow-up/conversion, booking assignment and execution, payments, complaints/warranty, activity logging, and role-based access. Several of these modules are planned and do not have API implementation in this checkout yet. Current route behavior and request bodies are documented in [README.md](README.md).
 
-## Application entry and navigation
+## End-to-end business flow
 
 ```mermaid
 flowchart TD
-  A[main.tsx] --> B[App.tsx]
-  B --> C[Shared providers]
-  C --> D[React Router]
-  D --> E[Dashboard]
-  D --> F[Workspace: Customers]
-  D --> G[Workspace: Bookings]
-  D --> H[Workspace: Complaints]
-  D --> I[Business: Services]
-  D --> J[Business: Employees]
-  D --> K[Business: Reviews and Finance]
-  D --> L[Administration: Settings]
+  A[Website enquiry or customer phone call] --> B[Create lead or direct booking]
+  B --> C[Staff follow-up and notes]
+  C --> D{Lead outcome}
+  D -->|Confirmed| E[Lead appears in eligible bookings]
+  D -->|Lost| F[Retain lead history]
+  E --> G[Create booking and link customer]
+  B -->|Direct phone booking| G
+  G --> H[Assign employee]
+  H --> I[Accept or reject]
+  I -->|Reject with reason| H
+  I -->|Accept| J[Work in progress]
+  J --> K[Complete service and record proof]
+  K --> L[Record payment and close]
+  L --> M[Complaint or warranty follow-up]
 ```
 
-The sidebar groups routes into Overview, Workspace, Business, and Administration. Service Operations are represented through separate Bookings and Complaints pages. There is no Jobs page. The login screen is reachable at `/login`, but sign-in is not connected to a real authentication API yet.
+The canonical design uses lead states `new → follow_up → converted/lost`. The current implementation follows the agreed API behavior that a lead becomes `confirmed` when staff approve it for booking. A confirmed lead appears in the booking queue until converted; successful conversion stores the booking reference on the lead so it cannot be booked twice. Keep this project-specific `confirmed` state unless the product owner later changes the status contract.
 
-## Booking flow
+### Current lead-to-booking API flow
 
-Staff can create a booking from a customer call in **Workspace → Bookings → Create booking**.
+1. Create a lead through `POST /api/v1/leads/create-lead`.
+2. Staff update its status through `PATCH /api/v1/leads/:id/status` with a required note. Set status to `confirmed` when ready to book.
+3. The booking panel loads `GET /api/v1/bookings/eligible-leads` to show confirmed leads without bookings.
+4. Convert one with `POST /api/v1/bookings/from-lead/:leadId`, providing the schedule and service address. The API reuses or creates the customer and links the booking to the lead.
+5. Direct phone calls can create a booking with `POST /api/v1/bookings` and customer details in the same request.
+6. Staff can list, inspect, edit, assign, and delete bookings through the booking routes in README.
 
-1. Select an existing customer or add a new caller profile.
-2. Select an active service. Price, tax, category, and estimated duration come from the service catalog.
-3. Enter the service location, preferred date and time, customer instructions, and internal notes.
-4. Set priority, booking source, payment details, and optional employee assignment.
-5. Save the booking. It appears in the queue and has a detail page with an activity history.
-6. Confirm and assign the booking, then move it to **In progress** when work begins.
-7. Record the completion summary, materials used, and customer handover. Completing the service moves the booking to **Completed**.
-8. If an issue is reported after completion, staff can reopen the booking with a reason and log a complaint linked to that booking.
+### Target booking lifecycle from the design
+
+`pending → assigned → accepted → in_progress → completed → payment_received → closed`
+
+Employee rejection returns an assigned booking to `pending` with the rejection reason retained in assignment history. Cancellation is available before completion and must record a reason. The current API has basic booking status and assignment updates but does not yet enforce this complete transition machine or retain assignment history.
+
+## Customers, employees, payments, and complaints
+
+- Customers are identified and reused by email or phone in the current conversion code. The design calls for phone as the canonical identity and supports multiple addresses and full booking/complaint history.
+- Direct-call booking creates or reuses a customer, then stores the booking reference in customer history.
+- Booking assignment currently sets `assignedTo` to a user whose role is `employee`. The design calls for assignment history, employee availability/active checks, acceptance/rejection, and employee-specific job access; these controls remain future work.
+- Payments, employee job execution, complaint/warranty management, activity logs, notifications, and report routes are not yet implemented in this API.
+- The design specifies soft deletion. Current lead and booking DELETE endpoints are hard deletes and should be changed to soft delete before production use.
+
+## Current API and persistence
 
 ```mermaid
 flowchart LR
-  A[Customer call] --> B{Existing customer?}
-  B -- Yes --> C[Select customer]
-  B -- No --> D[Create customer profile]
-  C --> E[Choose active service]
-  D --> E
-  E --> F[Schedule and assign]
-  F --> G[Confirmed / Assigned]
-  G --> H[In progress]
-  H --> I[Record completion]
-  I --> J[Completed]
-  J -->|Issue after service| K[Reopen with reason]
-  K --> L[Follow-up work or linked complaint]
+  A[Admin panel or public enquiry form] --> B[Express routes]
+  B --> C[Auth middleware for protected routes]
+  C --> D[Controllers and validation]
+  D --> E[Mongoose models]
+  E --> F[(MongoDB)]
 ```
 
-## Customer and complaint flow
+MongoDB is the source of truth. Access and refresh tokens are sent as HttpOnly cookies by the auth controller; the middleware also accepts a Bearer access token. Booking routes and lead list/update/delete routes require authentication; public lead creation is available for the website enquiry form. Fine-grained role-based authorization is not implemented yet. The design requires RBAC for every protected route and no token/password fields in API responses; verify and harden auth responses before connecting production clients.
 
-- Customer records created during booking are added to the customer directory.
-- Customer profiles link to their bookings, recorded service history, and complaints.
-- Complaints have their own queue and detail page. A complaint can be linked to its customer and booking, assigned to an employee, updated through investigation, and closed with a resolution.
-- Booking details provide a shortcut to create a complaint against the originating booking.
+## Development phases
 
-## Service and employee flow
+Roadmap follows the attached design and is not a claim that these features exist today.
 
-- Services are managed under **Business → Service Management**.
-- Staff can add or edit service details, prices, tax, duration, coverage, and preparation notes.
-- Availability can be **Active**, **Inactive**, or **Draft**. Only active services are offered in the booking form.
-- Employee directory records link to employee detail pages, including schedule, credentials, attendance, and clickable work history.
-- Work history can link to a related customer, booking, or complaint when the reference is available.
-
-## Current data flow and persistence
-
-```mermaid
-flowchart LR
-  A[Page / form] --> B[Feature context]
-  B --> C[Seed data or user action]
-  B --> D[Browser localStorage]
-  E[Future API controllers] -. pending .-> F[Database]
-```
-
-Customer, booking, service, employee, and operations data are held in React contexts and saved to browser `localStorage`. This keeps the prototype state after a reload in the same browser, but it does not provide shared data between staff or devices. Seed data is defined under `src/services`.
-
-Authentication is also pending. Do not put access or refresh tokens in `localStorage` or `sessionStorage`. When the backend is added, have it set an `HttpOnly`, `Secure`, `SameSite` session cookie and configure frontend API calls to send credentials. The server must validate the session and authorize every protected API request.
-
-## Routes
-
-| Route | Purpose |
-| --- | --- |
-| `/login` | Login UI; API authentication is not connected |
-| `/dashboard` | Operations overview |
-| `/customers` and `/customers/:customerId` | Customer directory and complete customer profile |
-| `/services` and `/services/:serviceId` | Service catalog and service setup |
-| `/bookings` and `/bookings/:bookingId` | Booking queue, assignment, completion, and reopening |
-| `/complaints` and `/complaints/:complaintId` | Complaint queue and case management |
-| `/employees` and `/employees/:employeeId` | Employee directory and full profile |
-| `/reviews`, `/finance`, `/reports`, `/settings` | Business and administration screens; these still use generic prototype data |
+| Phase | Scope | State |
+| --- | --- | --- |
+| MVP foundation | Auth, role checks, users/employees, categories/services, customers, leads and follow-ups | Partial: auth and lead routes exist; the remaining modules and hardening are pending |
+| MVP operations | Lead conversion, bookings, assignment history, employee acceptance/rejection, job updates, completion, payments, dashboard, activity log writes | Partial: lead conversion and basic booking CRUD exist; lifecycle and related modules are pending |
+| Phase 2 | Complaints/warranty, calendar, reports, activity log viewer, notifications, reminders, earnings and invoices | Planned |
+| Phase 3 | Online payments, WhatsApp, customer login, multi-branch and mobile apps | Planned |
 
 ## Development checks
 
 ```sh
 npm install
 npm run dev
-npm run lint
-npm run build
 ```
 
-At the time of this review, `npm run lint` and `npm run build` both pass.
+The API package currently provides `npm start` and `npm run dev`. The configured `npm test` command is only a placeholder and is not a test suite.
 
 ## Next steps
 
-- [ ] Save the backend entry point, schemas, and controllers into this repository.
-- [ ] Choose and configure the database, environment variables, and server start command.
-- [ ] Define API contracts for login/session, customers, services, bookings, employees, and complaints.
-- [ ] Implement cookie-based authentication and protected API authorization.
-- [ ] Replace browser-only persistence with API requests and handle loading, empty, validation, and error states.
-- [ ] Replace generic Reviews, Finance, Reports, and Settings tables with their real workflows.
-- [ ] Add automated tests for schema validation, booking lifecycle, reopening, and complaint linkage.
+- [ ] Fix auth model/controller integration, protect registration, redact passwords, and add role-based access checks.
+- [ ] Implement service/category CRUD and customer CRUD/history/address routes.
+- [ ] Add lead follow-up records, lost reason, search/filter/pagination, and safe conversion behavior.
+- [ ] Enforce booking state transitions; add assignment history, active/available employee checks, reject/cancel reasons, completion and warranty calculation.
+- [ ] Add payment records and payment-state rules; close only fully paid bookings.
+- [ ] Add employee job routes and panel permissions.
+- [ ] Add complaint/warranty workflows linked to completed bookings.
+- [ ] Replace hard deletes with soft deletion and add audit logging.
+- [ ] Add input validation, centralized error handling, indexes, transactions where supported, and API tests from the design checklist.
+- [ ] Keep [README.md](README.md) and this project flow in sync whenever an API contract or workflow changes.

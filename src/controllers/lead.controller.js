@@ -4,7 +4,7 @@ const ApiError = require("../utils/ApiError");
 const ApiResponse = require("../utils/ApiResponse");
 
 const editableFields = ["firstname", "lastname", "email", "phone", "category", "services", "description"];
-const validStatuses = new Set(["new", "contacted", "qualified", "lost"]);
+const validStatuses = new Set(["new", "contacted", "qualified", "confirmed", "lost"]);
 
 const sendLeadError = (res, error, fallbackMessage) => {
     if (error?.code === 11000) {

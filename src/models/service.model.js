@@ -72,5 +72,4 @@ const ServiceSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 
-module.exports=mongoose.Schema("Category", CategorySchema);
-module.exports= mongoose.Schema("Service", ServiceSchema)
+module.exports = mongoose.model("Service", ServiceSchema);

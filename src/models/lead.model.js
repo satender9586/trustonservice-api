@@ -3,7 +3,7 @@ const mongoose = require("mongoose");
 const StatusHistorySchema = new mongoose.Schema({
   status: {
     type: String,
-    enum: ["new", "contacted", "qualified", "lost"],
+    enum: ["new", "contacted", "qualified", "confirmed", "lost"],
     required: true,
   },
   message: {
@@ -52,7 +52,7 @@ const LeadSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ["new", "contacted", "qualified", "lost"],
+    enum: ["new", "contacted", "qualified", "confirmed", "lost"],
     default: "new",
   },
   category: {
@@ -64,6 +64,11 @@ const LeadSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: "Service",
     required: true,
+  },
+  booking: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Booking",
+    default: null,
   },
   statushistory: {
     type: [StatusHistorySchema],

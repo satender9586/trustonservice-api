@@ -1,0 +1,246 @@
+const mongoose = require("mongoose");
+const Booking = require("../models/booking.model");
+const Lead = require("../models/lead.model");
+const Customer = require("../models/customer.model");
+const Category = require("../models/category.model");
+const Service = require("../models/service.model");
+const User = require("../models/user.model");
+const ApiError = require("../utils/ApiError");
+const ApiResponse = require("../utils/ApiResponse");
+
+const bookingStatuses = new Set(["pending", "confirmed", "assigned", "accepted", "inprogress", "completed", "cancelled", "closed"]);
+const sendError = (res, error, message) => {
+    if (error?.code === 11000) return res.status(409).json(new ApiError(409, "A booking already exists for this lead", []));
+    if (["ValidationError", "CastError"].includes(error?.name)) return res.status(400).json(new ApiError(400, "Booking data is invalid", [error.message]));
+    return res.status(500).json(new ApiError(500, message, [error?.message ?? "Unknown server error"]));
+};
+
+const isValidId = (id) => mongoose.isObjectIdOrHexString(id);
+const populateBooking = (query) => query
+    .populate("customer", "firstName lastname phone email")
+    .populate("category", "categoryname")
+    .populate("service", "servicename")
+    .populate("assignedTo", "firstname lastname phone")
+    .populate("lead", "firstname lastname email phone status");
+
+// Confirmed leads appear in this endpoint until a booking is created for them.
+const getEligibleLeads = async (_req, res) => {
+    try {
+        const bookings = await Booking.find({ lead: { $ne: null } }).select("lead").lean();
+        const bookedLeadIds = bookings.map((booking) => booking.lead);
+        const leads = await Lead.find({ status: "confirmed", booking: null, _id: { $nin: bookedLeadIds } })
+            .populate("category", "categoryname")
+            .populate("services", "servicename")
+            .sort({ updatedAt: -1 });
+        return res.status(200).json(new ApiResponse(200, "Confirmed leads available for booking", leads));
+    } catch (error) {
+        return sendError(res, error, "Failed to retrieve confirmed leads");
+    }
+};
+
+const createBookingFromLead = async (req, res) => {
+    const { leadId } = req.params;
+    if (!isValidId(leadId)) return res.status(400).json(new ApiError(400, "Invalid lead id", []));
+
+    const { scheduleAt, address, amount = 0, notes } = req.body ?? {};
+    const scheduledDate = new Date(scheduleAt);
+    if (!scheduleAt || Number.isNaN(scheduledDate.getTime())) return res.status(400).json(new ApiError(400, "A valid scheduleAt date is required", []));
+    if (typeof address !== "string" || !address.trim()) return res.status(400).json(new ApiError(400, "Service address is required", []));
+    if (!Number.isFinite(Number(amount)) || Number(amount) < 0) return res.status(400).json(new ApiError(400, "Amount must be a non-negative number", []));
+
+    let createdCustomerId;
+    let createdBookingId;
+    try {
+        const lead = await Lead.findById(leadId);
+        if (!lead) return res.status(404).json(new ApiError(404, "Lead not found", []));
+        if (lead.status !== "confirmed") return res.status(409).json(new ApiError(409, "Only confirmed leads can be converted into bookings", []));
+        if (lead.booking) return res.status(409).json(new ApiError(409, "This lead already has a booking", []));
+
+        const [category, service] = await Promise.all([
+            Category.findById(lead.category),
+            Service.findById(lead.services),
+        ]);
+        if (!category || !category.isActive || category.isDeleted) return res.status(400).json(new ApiError(400, "Lead category is unavailable", []));
+        if (!service || !service.isActive) return res.status(400).json(new ApiError(400, "Lead service is unavailable", []));
+        if (String(service.category) !== String(category._id)) return res.status(400).json(new ApiError(400, "Lead service does not belong to its category", []));
+
+        let customer = await Customer.findOne({ $or: [{ email: lead.email }, { phone: lead.phone }] });
+        if (!customer) {
+            customer = await Customer.create({
+                firstName: lead.firstname,
+                lastname: lead.lastname,
+                email: lead.email,
+                phone: lead.phone,
+                lead: lead._id,
+            });
+            createdCustomerId = customer._id;
+        } else if (!customer.lead) {
+            customer.lead = lead._id;
+            await customer.save();
+        }
+
+        const booking = await Booking.create({
+            lead: lead._id,
+            customer: customer._id,
+            category: category._id,
+            service: service._id,
+            servicename: service.servicename,
+            address: address.trim(),
+            scheduleAt: scheduledDate,
+            amount: Number(amount),
+            notes,
+            status: "pending",
+        });
+        createdBookingId = booking._id;
+
+        const updatedLead = await Lead.findOneAndUpdate(
+            { _id: lead._id, status: "confirmed", booking: null },
+            { $set: { booking: booking._id } },
+            { new: true },
+        );
+        if (!updatedLead) {
+            await Booking.findByIdAndDelete(booking._id);
+            if (createdCustomerId) await Customer.findByIdAndDelete(createdCustomerId);
+            return res.status(409).json(new ApiError(409, "Lead changed while the booking was being created. Refresh and retry.", []));
+        }
+
+        customer.allbookings.push(booking._id);
+        await customer.save();
+        const result = await populateBooking(Booking.findById(booking._id));
+        return res.status(201).json(new ApiResponse(201, "Booking created from confirmed lead", result));
+    } catch (error) {
+        if (createdBookingId) {
+            const failedBooking = await Booking.findByIdAndDelete(createdBookingId).catch(() => null);
+            if (failedBooking?.lead) {
+                await Lead.updateOne({ _id: failedBooking.lead, booking: failedBooking._id }, { $set: { booking: null } }).catch(() => {});
+            }
+        }
+        if (createdCustomerId) await Customer.findByIdAndDelete(createdCustomerId).catch(() => {});
+        return sendError(res, error, "Failed to create booking from lead");
+    }
+};
+
+// Create an admin-entered booking for a customer who called directly.
+const createBooking = async (req, res) => {
+    const body = req.body ?? {};
+    const customerInput = body.customer;
+    const scheduleAt = new Date(body.scheduleAt);
+    if (!customerInput || typeof customerInput !== "object") return res.status(400).json(new ApiError(400, "Customer details are required", []));
+    const { firstName, lastname = "", email, phone } = customerInput;
+    if (![firstName, email, phone, body.category, body.service, body.address].every((value) => typeof value === "string" && value.trim())) {
+        return res.status(400).json(new ApiError(400, "Customer name, email, phone, category, service, and address are required", []));
+    }
+    if (Number.isNaN(scheduleAt.getTime())) return res.status(400).json(new ApiError(400, "A valid scheduleAt date is required", []));
+    if (!isValidId(body.category) || !isValidId(body.service)) return res.status(400).json(new ApiError(400, "Valid category and service IDs are required", []));
+
+    let newCustomerId;
+    let newBookingId;
+    try {
+        const [category, service] = await Promise.all([Category.findById(body.category), Service.findById(body.service)]);
+        if (!category || !category.isActive || category.isDeleted) return res.status(400).json(new ApiError(400, "Category is unavailable", []));
+        if (!service || !service.isActive || String(service.category) !== String(category._id)) return res.status(400).json(new ApiError(400, "Service is unavailable for the selected category", []));
+
+        let customer = await Customer.findOne({ $or: [{ email: email.trim().toLowerCase() }, { phone: phone.trim() }] });
+        if (!customer) {
+            customer = await Customer.create({ firstName: firstName.trim(), lastname: lastname.trim(), email: email.trim().toLowerCase(), phone: phone.trim() });
+            newCustomerId = customer._id;
+        }
+        const booking = await Booking.create({
+            customer: customer._id,
+            category: category._id,
+            service: service._id,
+            servicename: service.servicename,
+            address: body.address.trim(),
+            scheduleAt,
+            amount: body.amount ?? service.staringPrice ?? 0,
+            notes: body.notes,
+        });
+        newBookingId = booking._id;
+        customer.allbookings.push(booking._id);
+        await customer.save();
+        return res.status(201).json(new ApiResponse(201, "Booking created successfully", await populateBooking(Booking.findById(booking._id))));
+    } catch (error) {
+        if (newBookingId) await Booking.findByIdAndDelete(newBookingId).catch(() => {});
+        if (newCustomerId) await Customer.findByIdAndDelete(newCustomerId).catch(() => {});
+        return sendError(res, error, "Failed to create booking");
+    }
+};
+
+const getBookings = async (req, res) => {
+    try {
+        const filter = {};
+        if (req.query.status) {
+            if (!bookingStatuses.has(req.query.status)) return res.status(400).json(new ApiError(400, "Invalid booking status", [...bookingStatuses]));
+            filter.status = req.query.status;
+        }
+        if (req.query.customerId) {
+            if (!isValidId(req.query.customerId)) return res.status(400).json(new ApiError(400, "Invalid customer id", []));
+            filter.customer = req.query.customerId;
+        }
+        if (req.query.from || req.query.to) {
+            filter.scheduleAt = {};
+            if (req.query.from) filter.scheduleAt.$gte = new Date(req.query.from);
+            if (req.query.to) filter.scheduleAt.$lte = new Date(req.query.to);
+            if (Object.values(filter.scheduleAt).some((date) => Number.isNaN(date.getTime()))) return res.status(400).json(new ApiError(400, "Invalid schedule date filter", []));
+        }
+        const bookings = await populateBooking(Booking.find(filter).sort({ scheduleAt: 1 }));
+        return res.status(200).json(new ApiResponse(200, "Bookings retrieved successfully", bookings));
+    } catch (error) {
+        return sendError(res, error, "Failed to retrieve bookings");
+    }
+};
+
+const getBookingById = async (req, res) => {
+    if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
+    try {
+        const booking = await populateBooking(Booking.findById(req.params.id));
+        if (!booking) return res.status(404).json(new ApiError(404, "Booking not found", []));
+        return res.status(200).json(new ApiResponse(200, "Booking retrieved successfully", booking));
+    } catch (error) {
+        return sendError(res, error, "Failed to retrieve booking");
+    }
+};
+
+const updateBooking = async (req, res) => {
+    if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
+    const allowed = ["scheduleAt", "address", "amount", "paidamount", "notes", "status", "assignedTo"];
+    const body = req.body ?? {};
+    const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
+    if (unknown.length) return res.status(400).json(new ApiError(400, "Unsupported booking fields", unknown));
+    const updates = { ...body };
+    if (updates.status && !bookingStatuses.has(updates.status)) return res.status(400).json(new ApiError(400, "Invalid booking status", [...bookingStatuses]));
+    if (updates.scheduleAt) {
+        updates.scheduleAt = new Date(updates.scheduleAt);
+        if (Number.isNaN(updates.scheduleAt.getTime())) return res.status(400).json(new ApiError(400, "Invalid scheduleAt date", []));
+    }
+    if (updates.assignedTo !== undefined && updates.assignedTo !== null) {
+        if (!isValidId(updates.assignedTo)) return res.status(400).json(new ApiError(400, "Invalid employee id", []));
+        const employee = await User.findOne({ _id: updates.assignedTo, role: "employee" });
+        if (!employee) return res.status(400).json(new ApiError(400, "Assigned user must be an employee", []));
+        if (!updates.status) updates.status = "assigned";
+    }
+    try {
+        const booking = await Booking.findByIdAndUpdate(req.params.id, { $set: updates }, { new: true, runValidators: true });
+        if (!booking) return res.status(404).json(new ApiError(404, "Booking not found", []));
+        return res.status(200).json(new ApiResponse(200, "Booking updated successfully", await populateBooking(Booking.findById(booking._id))));
+    } catch (error) {
+        return sendError(res, error, "Failed to update booking");
+    }
+};
+
+const deleteBooking = async (req, res) => {
+    if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
+    try {
+        const booking = await Booking.findByIdAndDelete(req.params.id);
+        if (!booking) return res.status(404).json(new ApiError(404, "Booking not found", []));
+        await Promise.all([
+            Customer.updateOne({ _id: booking.customer }, { $pull: { allbookings: booking._id } }),
+            booking.lead ? Lead.updateOne({ _id: booking.lead, booking: booking._id }, { $set: { booking: null } }) : Promise.resolve(),
+        ]);
+        return res.status(200).json(new ApiResponse(200, "Booking deleted successfully", { id: booking._id }));
+    } catch (error) {
+        return sendError(res, error, "Failed to delete booking");
+    }
+};
+
+module.exports = { getEligibleLeads, createBookingFromLead, createBooking, getBookings, getBookingById, updateBooking, deleteBooking };

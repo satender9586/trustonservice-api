@@ -27,7 +27,7 @@ const AddressSchema = mongoose.Schema({
 const CustomerSchema = mongoose.Schema({
     firstName : {
         type: String,
-        require: true,
+        required: true,
         trim:true,
         maxlength:40
     },
@@ -38,7 +38,7 @@ const CustomerSchema = mongoose.Schema({
     },
     phone : {
         type: String,
-        require: true,
+        required: true,
         trim:true,
         maxlength:40
     },
@@ -46,12 +46,13 @@ const CustomerSchema = mongoose.Schema({
         type: String,
         required: true,
         trim:true,
-        maxlength:40
+        maxlength:254,
+        lowercase:true
     },
     address:[AddressSchema],
     lead: {
         type : mongoose.Schema.Types.ObjectId,
-        ref:"Leads"
+        ref:"Lead"
     },
     allbookings: [
         {
