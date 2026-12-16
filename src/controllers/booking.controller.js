@@ -8,8 +8,24 @@ const User = require("../models/user.model");
 const ApiError = require("../utils/ApiError");
 const { handleApiError: sendError, sendApiResponse } = require("../utils/responseHandler");
 const { addAdditionalItem, finalizeBookingPrice } = require("../services/booking-pricing.service");
+const { confirmBooking: confirmBookingWorkflow } = require("../services/booking-management.service");
 
 const bookingStatuses = new Set(["pending", "confirmed", "assigned", "accepted", "on_the_way", "inprogress", "completed", "cancelled", "closed"]);
+const confirmBooking = async (req, res) => {
+    if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
+    const body = req.body ?? {};
+    const unknown = Object.keys(body).filter((field) => field !== "note");
+    if (unknown.length) return res.status(400).json(new ApiError(400, "Unsupported confirmation fields", unknown));
+    const note = typeof body.note === "string" ? body.note.trim() : "Booking confirmed by admin";
+    if (!note || note.length > 500) return res.status(400).json(new ApiError(400, "Confirmation note must contain 1–500 characters", []));
+    try {
+        const booking = await confirmBookingWorkflow(req.params.id, req.user.id, note);
+        return sendApiResponse(res, 200, "Booking confirmed successfully", await populateBooking(Booking.findById(booking._id)));
+    } catch (error) {
+        return sendError(res, error, "Failed to confirm booking");
+    }
+};
+
 const addBookingAdditionalItem = async (req, res) => {
     if (!["admin", "manager"].includes(req.user?.role)) return res.status(403).json(new ApiError(403, "Only admins or managers can change booking pricing", []));
     if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
@@ -45,6 +61,7 @@ const populateBooking = (query) => query
     .populate("assignedTo", "firstname lastname phone")
     .populate("assignments.employee", "firstname lastname phone")
     .populate("assignments.assignedBy", "firstname lastname")
+    .populate("statusHistory.changedBy", "firstname lastname role")
     .populate("additionalItems.addedBy", "firstname lastname role")
     .populate("priceFinalizedBy", "firstname lastname")
     .populate("lead", "firstname lastname email phone status");
@@ -68,11 +85,11 @@ const createBookingFromLead = async (req, res) => {
     const { leadId } = req.params;
     if (!isValidId(leadId)) return res.status(400).json(new ApiError(400, "Invalid lead id", []));
 
-    const { scheduleAt, address, amount = 0, notes } = req.body ?? {};
+    const { scheduleAt, address, amount, notes } = req.body ?? {};
     const scheduledDate = new Date(scheduleAt);
     if (!scheduleAt || Number.isNaN(scheduledDate.getTime())) return res.status(400).json(new ApiError(400, "A valid scheduleAt date is required", []));
     if (typeof address !== "string" || !address.trim()) return res.status(400).json(new ApiError(400, "Service address is required", []));
-    if (!Number.isFinite(Number(amount)) || Number(amount) < 0) return res.status(400).json(new ApiError(400, "Amount must be a non-negative number", []));
+    if (amount !== undefined && (!Number.isFinite(Number(amount)) || Number(amount) < 0)) return res.status(400).json(new ApiError(400, "Amount must be a non-negative number", []));
 
     let createdCustomerId;
     let createdBookingId;
@@ -89,6 +106,7 @@ const createBookingFromLead = async (req, res) => {
         if (!category || !category.isActive || category.isDeleted) return res.status(400).json(new ApiError(400, "Lead category is unavailable", []));
         if (!service || !service.isActive) return res.status(400).json(new ApiError(400, "Lead service is unavailable", []));
         if (String(service.category) !== String(category._id)) return res.status(400).json(new ApiError(400, "Lead service does not belong to its category", []));
+        const startingAmount = Number(amount ?? service.staringPrice ?? 0);
 
         let customer = await Customer.findOne({ $or: [{ email: lead.email }, { phone: lead.phone }] });
         if (!customer) {
@@ -102,7 +120,6 @@ const createBookingFromLead = async (req, res) => {
             createdCustomerId = customer._id;
         } else if (!customer.lead) {
             customer.lead = lead._id;
-            await customer.save();
         }
 
         const booking = await Booking.create({
@@ -113,8 +130,8 @@ const createBookingFromLead = async (req, res) => {
             servicename: service.servicename,
             address: address.trim(),
             scheduleAt: scheduledDate,
-            baseAmount: Number(amount),
-            amount: Number(amount),
+            baseAmount: startingAmount,
+            amount: startingAmount,
             notes,
             status: "pending",
         });
@@ -252,8 +269,8 @@ const assignBooking = async (req, res) => {
         ]);
         if (!booking) return res.status(404).json(new ApiError(404, "Booking not found", []));
         if (!employee) return res.status(404).json(new ApiError(404, "Employee not found", []));
-        if (!["pending", "assigned", "accepted"].includes(booking.status)) {
-            return res.status(409).json(new ApiError(409, "Only pending or active bookings can be assigned or reassigned", []));
+        if (!["confirmed", "assigned", "accepted"].includes(booking.status)) {
+            return res.status(409).json(new ApiError(409, "Only confirmed bookings can be assigned or reassigned", []));
         }
         if (String(booking.assignedTo) === String(employee._id)) {
             return res.status(409).json(new ApiError(409, "This employee is already assigned to the booking", []));
@@ -268,6 +285,11 @@ const assignBooking = async (req, res) => {
                     assignedBy: req.user.id,
                     action: previousAssignee ? "reassigned" : "assigned",
                     note: typeof note === "string" ? note.trim() : undefined,
+                },
+                statusHistory: {
+                    status: "assigned",
+                    message: previousAssignee ? "Booking reassigned to another employee" : "Booking assigned to an employee",
+                    changedBy: req.user.id,
                 },
             },
         };
@@ -316,8 +338,16 @@ const updateBooking = async (req, res) => {
 const deleteBooking = async (req, res) => {
     if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
     try {
-        const booking = await Booking.findByIdAndDelete(req.params.id);
-        if (!booking) return res.status(404).json(new ApiError(404, "Booking not found", []));
+        const booking = await Booking.findOneAndDelete({
+            _id: req.params.id,
+            status: { $in: ["pending", "confirmed"] },
+            assignedTo: null,
+        });
+        if (!booking) {
+            const existing = await Booking.findById(req.params.id).select("status assignedTo");
+            if (!existing) return res.status(404).json(new ApiError(404, "Booking not found", []));
+            return res.status(409).json(new ApiError(409, "Only unassigned pending or confirmed bookings can be deleted; preserve assigned or completed service history", []));
+        }
         await Promise.all([
             Customer.updateOne({ _id: booking.customer }, { $pull: { allbookings: booking._id } }),
             booking.lead ? Lead.updateOne({ _id: booking.lead, booking: booking._id }, { $set: { booking: null } }) : Promise.resolve(),
@@ -328,4 +358,4 @@ const deleteBooking = async (req, res) => {
     }
 };
 
-module.exports = { getEligibleLeads, createBookingFromLead, createBooking, getBookings, getBookingById, assignBooking, addBookingAdditionalItem, finalizeAdminBookingPrice, updateBooking, deleteBooking };
+module.exports = { getEligibleLeads, createBookingFromLead, createBooking, confirmBooking, getBookings, getBookingById, assignBooking, addBookingAdditionalItem, finalizeAdminBookingPrice, updateBooking, deleteBooking };

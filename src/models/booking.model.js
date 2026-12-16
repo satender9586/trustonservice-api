@@ -18,6 +18,13 @@ const EmployeeFeedbackSchema = new mongoose.Schema({
     submittedAt: { type: Date, default: Date.now },
 }, { _id: false });
 
+const BookingStatusHistorySchema = new mongoose.Schema({
+    status: { type: String, enum: ["pending", "confirmed", "assigned", "accepted", "on_the_way", "inprogress", "completed", "closed", "cancelled"], required: true },
+    message: { type: String, trim: true, maxlength: 500 },
+    changedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    changedAt: { type: Date, default: Date.now },
+}, { _id: false });
+
 const AdditionalItemSchema = new mongoose.Schema({
     name: { type: String, required: true, trim: true, maxlength: 100 },
     description: { type: String, trim: true, maxlength: 500 },
@@ -43,6 +50,7 @@ const BookingSchema = mongoose.Schema({
     lead: { type: mongoose.Schema.Types.ObjectId, ref: "Lead", unique: true, sparse: true },
     assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     assignments: { type: [AssignmentSchema], default: [] },
+    statusHistory: { type: [BookingStatusHistorySchema], default: [] },
     category :{
         type: mongoose.Schema.Types.ObjectId,
         ref: "Category",
@@ -83,6 +91,7 @@ const BookingSchema = mongoose.Schema({
 
 BookingSchema.pre("validate", function setBookingNumber() {
     if (!this.booking) this.booking = `BK-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    if (this.isNew && this.statusHistory.length === 0) this.statusHistory.push({ status: this.status, message: "Booking created" });
     if (this.baseAmount !== undefined && this.amount < this.baseAmount) this.invalidate("amount", "Total amount cannot be lower than the starting quote");
     if (this.paidamount > this.amount) this.invalidate("paidamount", "Paid amount cannot exceed the booking amount");
 });

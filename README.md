@@ -59,11 +59,11 @@ Authentication business logic lives in `src/services/auth.service.js`; the contr
 | Method | Route | Access | Purpose |
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/leads/create-lead` | Public | Create a website enquiry |
-| `GET` | `/api/v1/leads` | Authenticated | List leads, newest first |
-| `PATCH` | `/api/v1/leads/:id` | Authenticated | Edit lead contact/service details |
-| `PUT` | `/api/v1/leads/:id` | Authenticated | Same update behavior as PATCH |
-| `PATCH` | `/api/v1/leads/:id/status` | Authenticated | Change status and append a required note to history |
-| `DELETE` | `/api/v1/leads/:id` | Authenticated | Delete a lead (currently hard delete) |
+| `GET` | `/api/v1/leads` | Admin/manager | List leads with category, service, and linked booking |
+| `PATCH` | `/api/v1/leads/:id` | Admin/manager | Edit unconverted lead contact/service details |
+| `PUT` | `/api/v1/leads/:id` | Admin/manager | Same update behavior as PATCH |
+| `PATCH` | `/api/v1/leads/:id/status` | Admin/manager | Change unconverted lead status and append a required note |
+| `DELETE` | `/api/v1/leads/:id` | Admin/manager | Delete an unconverted lead; linked leads are retained |
 
 Create lead payload:
 
@@ -79,7 +79,7 @@ Create lead payload:
 }
 ```
 
-`firstname`, `email`, `phone`, `category`, and `services` are required. New leads start with status `new`.
+`firstname`, `email`, `phone`, `category`, and `services` are required. Category and service must be active, and the service must belong to that category. New leads start with status `new`.
 
 Update lead payload (only supported details can be sent):
 
@@ -99,24 +99,25 @@ Status and note payload:
 }
 ```
 
-Allowed lead statuses are `new`, `contacted`, `qualified`, `confirmed`, and `lost`. Status history entries store the status, note, acting user when available, and timestamp. A confirmed lead is ready to appear in the booking queue.
+Allowed lead statuses are `new`, `contacted`, `qualified`, `confirmed`, and `lost`. Status history entries store the status, note, acting user, and timestamp. A confirmed lead is ready to appear in the booking queue. After conversion, retain the lead as confirmed; operational changes belong to the linked booking or customer. Linked leads cannot be edited or deleted.
 
 ## Bookings
 
-Every booking route requires authentication.
+Every booking route requires an authenticated admin or manager. Employees use the separate `/api/v1/employee/jobs` routes, which scope records and actions to their current assignment.
 
 | Method | Route | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/v1/bookings/eligible-leads` | List confirmed leads without bookings |
 | `POST` | `/api/v1/bookings/from-lead/:leadId` | Convert one confirmed lead to a booking |
 | `POST` | `/api/v1/bookings` | Create a booking for a direct phone call |
+| `POST` | `/api/v1/bookings/:id/confirm` | Confirm a pending booking before employee assignment |
 | `GET` | `/api/v1/bookings` | List bookings; optional filters below |
 | `GET` | `/api/v1/bookings/:id` | Booking detail with customer, service, category, employee, and lead |
 | `POST` | `/api/v1/bookings/:id/assign` | Assign or reassign an employee; appends to assignment history |
 | `POST` | `/api/v1/bookings/:id/items` | Admin/manager adds a customer-approved price item |
 | `POST` | `/api/v1/bookings/:id/finalize-price` | Admin/manager locks the inspected final price |
 | `PATCH` | `/api/v1/bookings/:id` | Edit schedule, address, or notes |
-| `DELETE` | `/api/v1/bookings/:id` | Delete a booking (currently hard delete) |
+| `DELETE` | `/api/v1/bookings/:id` | Delete an unassigned pending/confirmed booking; operational history is retained |
 
 ### Convert a confirmed lead
 
@@ -131,7 +132,7 @@ Every booking route requires authentication.
 }
 ```
 
-The lead must have status `confirmed`. Category and service are taken from the lead. The API reuses a customer by email or phone, or creates one, then links the booking to the lead and customer. A lead can only be converted once. `scheduleAt` and `address` are required; `amount` defaults to `0` and `notes` is optional.
+The lead must have status `confirmed`. Category and service are taken from the lead. The API reuses a customer by email or phone, or creates one, then links the booking to the lead and customer. A lead can only be converted once. The booking starts as `pending`; an admin/manager confirms it before assigning an employee. `scheduleAt` and `address` are required; `amount` defaults to the selected service's starting price (or `0`), and `notes` is optional.
 
 ### Create a direct-call booking
 
@@ -154,6 +155,14 @@ The lead must have status `confirmed`. Category and service are taken from the l
 
 Customer `firstName`, `email`, and `phone`, plus `category`, `service`, `scheduleAt`, and `address`, are required. The service must be active and belong to the selected active category. If omitted, `amount` uses the service starting price when available, otherwise `0`.
 
+Direct-call bookings also start as `pending`. Confirm with `POST /api/v1/bookings/:id/confirm`; an optional note can be supplied:
+
+```json
+{ "note": "Customer confirmed the appointment for Saturday morning." }
+```
+
+Only pending bookings can be confirmed. Booking status history records creation, confirmation, assignment, employee response, and work progression.
+
 ### List and update bookings
 
 List filters: `status`, `customerId`, `from`, and `to`, for example:
@@ -171,7 +180,7 @@ Assignment payload:
 }
 ```
 
-Only an authenticated admin or manager can call this endpoint. It verifies that the selected user has role `employee`, sets `assignedTo`, changes the booking status to `assigned`, and appends an `assignments` history item with the acting user, action (`assigned` or `reassigned`), note, and timestamp. It rejects completed, closed, and cancelled bookings. Conditional updates prevent a concurrent assignment from silently replacing another one. The current user schema has no active/availability field, so assignment cannot yet enforce those design rules.
+Only an authenticated admin or manager can call this endpoint. It verifies that the selected user has role `employee`, requires a `confirmed` booking (or an already assigned/accepted booking for reassignment), sets `assignedTo`, changes the status to `assigned`, and records assignment and status history. If an employee rejects an assignment with a reason, the booking returns to `confirmed` for reassignment. Conditional updates prevent a concurrent assignment from silently replacing another one. Employee availability checks remain future work because the user schema has no availability field.
 
 Booking edit payload example:
 
@@ -207,14 +216,14 @@ Items cannot be added after completion or price finalization. Quantity must be g
 
 ## Employee job routes
 
-All employee endpoints require an authenticated user with the `employee` role. Employees only see currently assigned jobs and their own rejected assignments.
+All employee endpoints require an authenticated user with the `employee` role. Employees only see bookings currently assigned to them. Admins can review rejected assignment history in the booking detail.
 
 | Method | Route | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/v1/employee/jobs` | List the employee's assigned jobs; optional `?status=` filter |
 | `GET` | `/api/v1/employee/jobs/:id` | View a booking currently assigned to the employee |
 | `POST` | `/api/v1/employee/jobs/:id/accept` | Accept an assigned booking; no body |
-| `POST` | `/api/v1/employee/jobs/:id/reject` | Reject an assigned booking with a reason; returns it to `pending` |
+| `POST` | `/api/v1/employee/jobs/:id/reject` | Reject an assigned booking with a reason; returns it to `confirmed` for reassignment |
 | `POST` | `/api/v1/employee/jobs/:id/items` | Add a customer-approved price item after inspection |
 | `POST` | `/api/v1/employee/jobs/:id/finalize-price` | Finalize and lock the inspected booking total |
 | `PATCH` | `/api/v1/employee/jobs/:id/status` | Move the job through work stages |
@@ -247,7 +256,7 @@ Status update payloads:
 }
 ```
 
-The server enforces `assigned → accepted → on_the_way → inprogress → completed`. Only the currently assigned employee can accept, reject, add price items, finalize pricing, or update that booking. Completion requires finalized pricing and a 5–2000 character work note. The completion timestamp is recorded, and `warrantyUntil` is calculated from the service's `warrantyDays` when configured.
+The server enforces `confirmed → assigned → accepted → on_the_way → inprogress → completed`; rejection returns the booking to `confirmed`. Only the current assignee can accept, reject, add price items, finalize pricing, or update the booking. Completion requires finalized pricing and a 5–2000 character work note. The completion timestamp is recorded, and `warrantyUntil` is calculated from the service's `warrantyDays` when configured. Booking detail returns `statusHistory` to both admin/manager and current assignee.
 
 Feedback payload (only after completion):
 
@@ -269,6 +278,6 @@ This is an employee-authored rating/message about the customer, not a customer r
 
 ## Current scope and design gaps
 
-Implemented API modules are auth (with the gap above), leads, bookings with assignment history and itemized price finalization, and employee job acceptance/rejection/status/completion/feedback. Customer, category, and service models support booking creation and feedback history, but these modules do not yet have their own CRUD routes. The design document also calls for payment records, complaints/warranty workflows, soft deletion, activity logs, notifications, complete RBAC, and pagination. Those remain planned and are not implied by the current endpoints.
+Implemented API modules are auth, leads, bookings with confirmation, assignment/status history and itemized price finalization, and employee job acceptance/rejection/status/completion/feedback. Customer, category, and service models support booking creation and feedback history, but these modules do not yet have their own CRUD routes. The design document also calls for payment records, complaints/warranty workflows, soft deletion, activity logs, notifications, complete RBAC, and pagination. Those remain planned and are not implied by the current endpoints.
 
-Booking assignment records the employee and reassignment history, and the employee routes restrict actions to the current assignee. Assignment does not yet check employee availability. Current DELETE endpoints permanently remove records, while the design requires soft delete. See [PROJECT_FLOW.md](PROJECT_FLOW.md) for the roadmap and workflow status.
+Booking assignment records the employee and reassignment history, and the employee routes restrict actions to the current assignee. Assignment does not yet check employee availability. Allowed deletes permanently remove records, while the design requires soft delete. Booking deletion is limited to unassigned pending/confirmed records, and linked leads cannot be deleted. See [PROJECT_FLOW.md](PROJECT_FLOW.md) for the roadmap and workflow status.

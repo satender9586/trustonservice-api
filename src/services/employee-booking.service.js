@@ -10,15 +10,13 @@ const populateJob = (query) => query
     .populate("assignedTo", "firstname lastname phone")
     .populate("assignments.employee", "firstname lastname phone")
     .populate("assignments.assignedBy", "firstname lastname")
+    .populate("statusHistory.changedBy", "firstname lastname role")
     .populate("additionalItems.addedBy", "firstname lastname role")
     .populate("priceFinalizedBy", "firstname lastname")
     .populate("lead", "firstname lastname email phone status");
 
 const getEmployeeJobs = async (employeeId, status) => {
-    const filter = { $or: [
-        { assignedTo: employeeId },
-        { status: "pending", assignments: { $elemMatch: { employee: employeeId, response: "rejected" } } },
-    ] };
+    const filter = { assignedTo: employeeId };
     if (status) filter.status = status;
     return populateJob(Booking.find(filter).sort({ scheduleAt: 1 }));
 };
@@ -33,7 +31,10 @@ const acceptEmployeeJob = async (bookingId, employeeId) => {
     const now = new Date();
     const job = await Booking.findOneAndUpdate(
         { _id: bookingId, assignedTo: employeeId, status: "assigned", assignments: { $elemMatch: { employee: employeeId, response: "pending" } } },
-        { $set: { status: "accepted", "assignments.$[assignment].response": "accepted", "assignments.$[assignment].respondedAt": now } },
+        {
+            $set: { status: "accepted", "assignments.$[assignment].response": "accepted", "assignments.$[assignment].respondedAt": now },
+            $push: { statusHistory: { status: "accepted", message: "Employee accepted the booking", changedBy: employeeId, changedAt: now } },
+        },
         { new: true, runValidators: true, arrayFilters: [{ "assignment.employee": employeeId, "assignment.response": "pending" }] },
     );
     if (!job) throw new ApiError(409, "This booking is not awaiting your acceptance");
@@ -44,7 +45,10 @@ const rejectEmployeeJob = async (bookingId, employeeId, reason) => {
     const now = new Date();
     const job = await Booking.findOneAndUpdate(
         { _id: bookingId, assignedTo: employeeId, status: "assigned", assignments: { $elemMatch: { employee: employeeId, response: "pending" } } },
-        { $set: { status: "pending", assignedTo: null, "assignments.$[assignment].response": "rejected", "assignments.$[assignment].responseReason": reason, "assignments.$[assignment].respondedAt": now } },
+        {
+            $set: { status: "confirmed", assignedTo: null, "assignments.$[assignment].response": "rejected", "assignments.$[assignment].responseReason": reason, "assignments.$[assignment].respondedAt": now },
+            $push: { statusHistory: { status: "confirmed", message: `Assignment rejected: ${reason}`.slice(0, 500), changedBy: employeeId, changedAt: now } },
+        },
         { new: true, runValidators: true, arrayFilters: [{ "assignment.employee": employeeId, "assignment.response": "pending" }] },
     );
     if (!job) throw new ApiError(409, "This booking is not awaiting your response");
@@ -68,7 +72,10 @@ const updateEmployeeJobStatus = async (bookingId, employeeId, status, completion
     }
     const updated = await Booking.findOneAndUpdate(
         { _id: current._id, assignedTo: employeeId, status: current.status },
-        { $set: updates }, { new: true, runValidators: true },
+        {
+            $set: updates,
+            $push: { statusHistory: { status, message: (status === "completed" ? completionNotes : `Employee updated booking to ${status}`).slice(0, 500), changedBy: employeeId } },
+        }, { new: true, runValidators: true },
     );
     if (!updated) throw new ApiError(409, "Booking status changed while your update was being saved. Reload and try again.");
     return populateJob(Booking.findById(updated._id));

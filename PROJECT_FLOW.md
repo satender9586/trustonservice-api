@@ -39,21 +39,22 @@ The canonical design uses lead states `new → follow_up → converted/lost`. Th
 3. The booking panel loads `GET /api/v1/bookings/eligible-leads` to show confirmed leads without bookings.
 4. Convert one with `POST /api/v1/bookings/from-lead/:leadId`, providing the schedule and service address. The API reuses or creates the customer and links the booking to the lead.
 5. Direct phone calls can create a booking with `POST /api/v1/bookings` and customer details in the same request.
-6. Staff can list, inspect, edit, assign, and delete bookings through the booking routes in README.
+6. An admin/manager confirms the pending booking with `POST /api/v1/bookings/:id/confirm`, then assigns an employee.
+7. The assigned employee sees that booking in `/api/v1/employee/jobs`, accepts or rejects it, and updates its work status. Rejection returns it to `confirmed` for reassignment.
 
 ### Target booking lifecycle from the design
 
-`pending → assigned → accepted → in_progress → completed → payment_received → closed`
+`pending → confirmed → assigned → accepted → on_the_way → inprogress → completed → payment_received → closed`
 
-Employee rejection returns an assigned booking to `pending` with the rejection reason retained in assignment history. The employee API enforces `assigned → accepted → on_the_way → inprogress → completed`, stores completion notes/time, and allows one employee-authored customer rating/message after completion. After inspection, the employee or admin can add customer-approved price items; the server recalculates the total and requires price finalization before completion. Cancellation is available before completion and must record a reason. Employee availability checks and cancellation reasons remain future work.
+Employee rejection returns an assigned booking to `confirmed` with the rejection reason retained in assignment history. The employee API enforces `confirmed → assigned → accepted → on_the_way → inprogress → completed`, stores completion notes/time, and allows one employee-authored customer rating/message after completion. After inspection, the employee or admin can add customer-approved price items; the server recalculates the total and requires price finalization before completion. Cancellation is available before completion and must record a reason. Employee availability checks and cancellation reasons remain future work.
 
 ## Customers, employees, payments, and complaints
 
 - Customers are identified and reused by email or phone in the current conversion code. The design calls for phone as the canonical identity and supports multiple addresses and full booking/complaint history.
 - Direct-call booking creates or reuses a customer, then stores the booking reference in customer history.
-- Booking assignment sets `assignedTo` to a user whose role is `employee` and appends assignment history. Employee routes limit job views and actions to the authenticated employee's own assignments, require a reason to reject, support inspection-based price items with customer approval, and save completed-job feedback on both booking and customer. The design's employee availability/active checks remain future work.
+- Booking routes are restricted to authenticated admins/managers; employee routes limit job views and actions to the authenticated employee's current assignments. Assignment sets `assignedTo` only to a user with role `employee` and appends assignment history. Booking status history is returned with booking details. Employees must provide a reason to reject; rejection returns the booking to `confirmed` for reassignment. Employees can add inspection-based price items with customer approval and save completed-job feedback on both booking and customer. Employee availability/active checks remain future work.
 - Payments, complaint/warranty management, activity logs, notifications, and report routes are not yet implemented in this API.
-- The design specifies soft deletion. Current lead and booking DELETE endpoints are hard deletes and should be changed to soft delete before production use.
+- The design specifies soft deletion. Lead deletion is blocked after conversion, and booking deletion is restricted to unassigned pending/confirmed records, but allowed deletes are still hard deletes and should become soft deletes before production use.
 
 ## Current API and persistence
 
@@ -67,7 +68,7 @@ flowchart LR
   F --> G[(MongoDB)]
 ```
 
-MongoDB is the source of truth. The app validates environment settings, connects to MongoDB before listening, sets request/body limits, restricts credentialed CORS to configured origins, applies Helmet security headers and auth/lead rate limits, and handles health checks, 404s, request errors, and graceful shutdown. Access and refresh tokens are sent as HttpOnly cookies by the auth controller; the middleware also accepts a Bearer access token. Booking routes and lead list/update/delete routes require authentication; public lead creation is available for the website enquiry form. Authentication and employee booking workflows are in services; controllers use the shared `utils/responseHandler.js`. Public registration creates customer accounts only and auth responses omit passwords. Fine-grained role-based authorization is still incomplete across all protected routes. Multi-instance rate limiting needs a shared store.
+MongoDB is the source of truth. The app validates environment settings, connects to MongoDB before listening, sets request/body limits, restricts credentialed CORS to configured origins, applies Helmet security headers and auth/lead rate limits, and handles health checks, 404s, request errors, and graceful shutdown. Access and refresh tokens are sent as HttpOnly cookies by the auth controller; the middleware also accepts a Bearer access token. Booking routes and private lead routes require admin/manager roles; public lead creation is available for the website enquiry form. Employee job routes require the employee role and scope records to the current assignee. Authentication and booking workflows are in services; controllers use the shared `utils/responseHandler.js`. Public registration creates customer accounts only and auth responses omit passwords. Role authorization still needs a systematic pass on other protected modules. Multi-instance rate limiting needs a shared store.
 
 ## Development phases
 
