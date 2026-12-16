@@ -2,7 +2,11 @@ const ApiError = require('../utils/ApiError');
 const { verifyAuthToken } = require('../utils/Tokens');
 
 const authMiddleware = async (req, res, next) => {
-    const token = req.cookies.token.accessToken || req.headers.authorization?.split(' ')[1];
+    const cookieToken = req.cookies?.accessToken;
+    const bearerToken = req.headers.authorization?.startsWith("Bearer ")
+        ? req.headers.authorization.slice(7).trim()
+        : undefined;
+    const token = cookieToken || bearerToken;
        
     try {
         if(!token){

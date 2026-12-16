@@ -1,9 +1,9 @@
-class ApiResponse{
-    constructor(statusCode, message="Success", data={}){
-        this.statusCode = statusCode < 400 ? 200 : statusCode;
+class ApiResponse {
+    constructor(statusCode, message = "Success", data = {}) {
+        this.statusCode = statusCode;
         this.message = message;
         this.data = data;
-        this.success = true;
+        this.success = statusCode < 400;
     }
 }
 
