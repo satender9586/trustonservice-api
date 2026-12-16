@@ -14,6 +14,7 @@ const employeeRoutes = require("./src/routes/employee.routes");
 const complaintRoutes = require("./src/routes/complient.routes");
 const employeeManagementRoutes = require("./src/routes/employee-management.routes");
 const reviewRoutes = require("./src/routes/review.routes");
+const catalogRoutes = require("./src/routes/catalog.routes");
 
 const app = express();
 let databaseConnection;
@@ -79,6 +80,8 @@ app.post("/api/v1/reviews/intake", publicReviewRateLimit);
 app.patch("/api/v1/reviews/intake", publicReviewRateLimit);
 app.post("/api/v1/reviews/intake/status", publicReviewRateLimit);
 app.use("/api/v1/reviews", reviewRoutes);
+app.use("/api/v1/categories", catalogRoutes.categories);
+app.use("/api/v1/services", catalogRoutes.services);
 app.post("/api/v1/complaints/intake", publicComplaintRateLimit);
 app.use("/api/v1/complaints", complaintRoutes);
 

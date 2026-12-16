@@ -55,6 +55,57 @@ Login payload:
 
 Authentication business logic lives in `src/services/auth.service.js`; the controller handles HTTP input, cookies, and shared response formatting. Public registration always creates a customer account regardless of a supplied `role`. Auth responses remove the password field. Refresh currently requires both the authenticated route middleware and a valid refresh cookie, as configured in `auth.routes.js`.
 
+## Service catalog: categories and services
+
+Public clients can browse only active, non-archived categories and services. Admins/managers can list inactive records, create/update catalog data, toggle active state, and archive records. Archiving is soft deletion so historical bookings, leads, employee skills, and reviews retain their references. A category with active services cannot be archived; deactivate or archive its services first. A service cannot be activated while its category is inactive. Service prices use the persisted legacy field `staringPrice`; API writes accept the correctly spelled `startingPrice` (responses expose both through a compatibility virtual).
+
+| Method | Route | Access | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/categories` | Public | List active categories; supports `search`, `page`, and `limit` |
+| `GET` | `/api/v1/categories/:id` | Public | Read an active category |
+| `GET` | `/api/v1/categories/admin` | Admin/manager | List active and inactive categories |
+| `GET` | `/api/v1/categories/admin/:id` | Admin/manager | Read an inactive category |
+| `POST` | `/api/v1/categories` | Admin/manager | Create a category |
+| `PATCH` | `/api/v1/categories/:id` | Admin/manager | Edit category details |
+| `PATCH` | `/api/v1/categories/:id/status` | Admin/manager | Set `{ "isActive": true|false }` |
+| `DELETE` | `/api/v1/categories/:id` | Admin/manager | Soft archive a category |
+| `GET` | `/api/v1/services` | Public | List active services; supports `categoryId`, `search`, `page`, and `limit` |
+| `GET` | `/api/v1/services/:id` | Public | Read an active service and its active category |
+| `GET` | `/api/v1/services/admin` | Admin/manager | List active and inactive services |
+| `GET` | `/api/v1/services/admin/:id` | Admin/manager | Read an inactive service |
+| `POST` | `/api/v1/services` | Admin/manager | Create a service in an active category |
+| `PATCH` | `/api/v1/services/:id` | Admin/manager | Edit service details |
+| `PATCH` | `/api/v1/services/:id/status` | Admin/manager | Set `{ "isActive": true|false }` |
+| `DELETE` | `/api/v1/services/:id` | Admin/manager | Soft archive a service |
+
+Category creation payload:
+
+```json
+{
+  "categoryname": "Air Conditioning",
+  "description": "Installation, repair, and maintenance",
+  "image": "https://cdn.example.com/categories/ac.webp",
+  "sortorder": 1
+}
+```
+
+Service creation payload:
+
+```json
+{
+  "servicename": "Split AC deep cleaning",
+  "category": "<categoryObjectId>",
+  "description": "Indoor and outdoor unit cleaning",
+  "image": "https://cdn.example.com/services/ac-cleaning.webp",
+  "startingPrice": 1499,
+  "durationMinutes": 90,
+  "warrantyDays": 30,
+  "sortorder": 1
+}
+```
+
+Slugs are generated from names when omitted; explicitly supplied slugs must be unique. Lists return `{ "items": [...], "pagination": { "page", "limit", "total", "pages" } }`. `limit` is 1–100. Renaming a record does not change its existing slug automatically.
+
 ## Leads
 
 | Method | Route | Access | Purpose |

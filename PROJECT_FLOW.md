@@ -6,7 +6,7 @@ The product scope and target business rules follow `Home_Service_System_Design.p
 
 ## Project status
 
-This checkout is the Node.js, Express, and Mongoose API project. It connects to MongoDB and contains authentication, lead management, confirmed-lead-to-booking conversion, direct-call booking creation, employee account/profile/schedule/attendance and booking workflows, customer review moderation, and complaint follow-up cases linked to completed bookings. Booking, private lead, employee administration, review moderation, and admin complaint routes enforce authenticated role access.
+This checkout is the Node.js, Express, and Mongoose API project. It connects to MongoDB and contains authentication, category/service catalog management, lead management, confirmed-lead-to-booking conversion, direct-call booking creation, employee account/profile/schedule/attendance and booking workflows, customer review moderation, and complaint follow-up cases linked to completed bookings. Booking, private lead, employee administration, review moderation, catalog writes, and admin complaint routes enforce authenticated role access.
 
 The attached design document is the long-term product reference: admin and employee panels, customer history, lead follow-up/conversion, booking assignment and execution, payments, complaints/warranty, activity logging, and role-based access. Employee booking execution, payment records, and the customer-review moderation lifecycle are implemented. Warranty automation, audit logging, and some administration modules remain planned. Current route behavior and request bodies are documented in [README.md](README.md).
 
@@ -62,6 +62,7 @@ Employee rejection returns an assigned booking to `confirmed` with the reason re
 
 - Customers are identified and reused by email or phone in the current conversion code. The design calls for phone as the canonical identity and supports multiple addresses and full booking/complaint history.
 - Direct-call booking creates or reuses a customer, then stores the booking reference in customer history.
+- Public catalog reads show active categories/services. Admin/manager routes create, edit, activate/deactivate, list inactive entries, and soft-archive categories and services; services must belong to an active category when created or activated.
 - Admins/managers can create employee accounts and profiles; temporary passwords are hashed and employees must change them before using protected routes. Profiles hold service skills, service areas, employment status, availability, credentials, contact/emergency details, weekly schedule, blocked dates, and attendance. Employees can update limited personal details and availability, view home/job/work/complaint/review/attendance history, check in/out, accept/reject assignments, progress jobs, attach proof photo URLs, and collect payments. Admins can view work/rejection history and attendance or deactivate/suspend employees; deactivation is blocked while assigned work or attendance is active.
 - Booking routes are restricted to authenticated admins/managers; employee routes limit job views and actions to the authenticated employee's current assignments. Booking and employment status history is retained. Employees must provide a reason to reject; rejection returns the booking to `confirmed` for reassignment. Assignment counters and busy/available state follow acceptance, rejection, and completion. Employees can add inspection-based price items with customer approval and save completed-job feedback on both booking and customer. Image file upload itself is external; API stores secure asset URLs.
 - Customer reviews can be submitted by a signed-in customer or with a completed booking number and registered phone. Public customers can check review status and edit pending/rejected submissions using the same booking/phone pair. A unique review per booking enters moderation; only approved reviews are public and included in employee rating metrics. Admins can respond, and customer edits and moderation actions are recorded in review history.
@@ -88,7 +89,7 @@ Roadmap follows the attached design and is not a claim that these features exist
 
 | Phase | Scope | State |
 | --- | --- | --- |
-| MVP foundation | Auth, role checks, users/employees, categories/services, customers, leads and follow-ups | Partial: auth and lead routes exist; role checks still need a systematic pass |
+| MVP foundation | Auth, role checks, users/employees, categories/services, customers, leads and follow-ups | Partial: auth, catalog CRUD, and lead routes exist; customer CRUD and a systematic role check remain |
 | MVP operations | Lead conversion, bookings, assignment history, employee acceptance/rejection, job updates, inspection pricing, completion, payments, dashboard, activity log writes | Partial: lead conversion, booking CRUD, full employee execution/payment recording, and itemized pricing exist; admin close/cancel and audit writes are pending |
 | Phase 2 | Complaints/warranty, calendar, reports, activity log viewer, notifications, reminders, earnings and invoices | Partial: complaint follow-up cases are implemented; warranty automation and the other modules are planned |
 | Phase 3 | Online payments, WhatsApp, customer login, multi-branch and mobile apps | Planned |
@@ -106,7 +107,8 @@ The API package currently provides `npm start` and `npm run dev`. The configured
 
 - [x] Fix auth model/controller integration, restrict public registration to customer accounts, and redact passwords.
 - [ ] Add a systematic role-based access check to every protected route.
-- [ ] Implement service/category CRUD and customer CRUD/history/address routes.
+- [x] Implement service/category CRUD, active state, filtering, and soft archive.
+- [ ] Implement customer CRUD/history/address routes.
 - [ ] Add lead follow-up records, lost reason, search/filter/pagination, and safe conversion behavior.
 - [ ] Add admin cancellation/closure endpoints with reasons and full-payment validation.
 - [x] Add employee job routes for assigned work, accept/reject, status progression, completion notes, proof photo metadata, payment collection, and customer feedback.
