@@ -1,4 +1,4 @@
-const ApiError = require('../utils/ApiError');
+const { sendApiError } = require('../utils/responseHandler');
 const { verifyAuthToken } = require('../utils/Tokens');
 
 const authMiddleware = async (req, res, next) => {
@@ -10,7 +10,7 @@ const authMiddleware = async (req, res, next) => {
        
     try {
         if(!token){
-            return res.status(401).json(new ApiError(401, "Unauthorized", ["Access token not found"]));
+            return sendApiError(res, 401, "Unauthorized", ["Access token not found"]);
         }
 
         // verify the token 
@@ -20,7 +20,7 @@ const authMiddleware = async (req, res, next) => {
         next();
     }
     catch (error) {
-        return res.status(401).json(new ApiError(401, "Unauthorized", [error.message]));
+        return sendApiError(res, 401, "Unauthorized", [error.message]);
     }
 }
 

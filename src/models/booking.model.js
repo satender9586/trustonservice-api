@@ -5,8 +5,35 @@ const AssignmentSchema = new mongoose.Schema({
     assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     action: { type: String, enum: ["assigned", "reassigned"], required: true },
     note: { type: String, trim: true, maxlength: 500 },
+    response: { type: String, enum: ["pending", "accepted", "rejected", "reassigned"], default: "pending" },
+    responseReason: { type: String, trim: true, maxlength: 500 },
+    respondedAt: Date,
     assignedAt: { type: Date, default: Date.now },
 }, { _id: true });
+
+const EmployeeFeedbackSchema = new mongoose.Schema({
+    rating: { type: Number, required: true, min: 1, max: 5 },
+    message: { type: String, required: true, trim: true, minlength: 2, maxlength: 1000 },
+    submittedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    submittedAt: { type: Date, default: Date.now },
+}, { _id: false });
+
+const AdditionalItemSchema = new mongoose.Schema({
+    name: { type: String, required: true, trim: true, maxlength: 100 },
+    description: { type: String, trim: true, maxlength: 500 },
+    quantity: { type: Number, required: true, min: 0.01, max: 1000 },
+    unitPrice: { type: Number, required: true, min: 0, max: 10000000 },
+    lineTotal: { type: Number, required: true, min: 0 },
+    customerApproved: {
+        type: Boolean,
+        required: true,
+        validate: { validator: (value) => value === true, message: "Customer approval is required before adding a charge" },
+    },
+    approvalNote: { type: String, required: true, trim: true, minlength: 5, maxlength: 500 },
+    addedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    addedByRole: { type: String, enum: ["admin", "manager", "employee"], required: true },
+    addedAt: { type: Date, default: Date.now },
+});
 
 const BookingSchema = mongoose.Schema({
     booking: {
@@ -33,20 +60,30 @@ const BookingSchema = mongoose.Schema({
     },
     address: { type: String, required: true, trim: true, maxlength: 500 },
     scheduleAt : { type: Date, required: true },
+    baseAmount: { type: Number, min: 0 },
     amount: { type: Number, min: 0, default: 0 },
     paidamount: { type: Number, min: 0, default: 0 },
+    additionalItems: { type: [AdditionalItemSchema], default: [] },
+    priceFinalized: { type: Boolean, default: false },
+    priceFinalizedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    priceFinalizedAt: Date,
     status: {
         type: String,
-        enum: ["pending", "confirmed", "assigned", "accepted", "inprogress", "completed", "closed", "cancelled"],
+        enum: ["pending", "confirmed", "assigned", "accepted", "on_the_way", "inprogress", "completed", "closed", "cancelled"],
         default:"pending",
     },
     servicename: { type: String, trim: true },
+    completedAt: Date,
+    completionNotes: { type: String, trim: true, maxlength: 2000 },
+    warrantyUntil: Date,
+    customerFeedback: { type: EmployeeFeedbackSchema, default: null },
     warranty : Date,
     notes: { type: String, trim: true, maxlength: 2000 }
 }, { timestamps: true });
 
 BookingSchema.pre("validate", function setBookingNumber() {
     if (!this.booking) this.booking = `BK-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    if (this.baseAmount !== undefined && this.amount < this.baseAmount) this.invalidate("amount", "Total amount cannot be lower than the starting quote");
     if (this.paidamount > this.amount) this.invalidate("paidamount", "Paid amount cannot exceed the booking amount");
 });
 

@@ -1,22 +1,10 @@
 const mongoose = require("mongoose");
 const Lead = require("../models/lead.model");
 const ApiError = require("../utils/ApiError");
-const ApiResponse = require("../utils/ApiResponse");
+const { handleApiError: sendLeadError, sendApiResponse } = require("../utils/responseHandler");
 
 const editableFields = ["firstname", "lastname", "email", "phone", "category", "services", "description"];
 const validStatuses = new Set(["new", "contacted", "qualified", "confirmed", "lost"]);
-
-const sendLeadError = (res, error, fallbackMessage) => {
-    if (error?.code === 11000) {
-        return res.status(409).json(new ApiError(409, "A lead with this email already exists", [error.keyValue?.email ?? "email"]));
-    }
-
-    if (error?.name === "ValidationError" || error?.name === "CastError") {
-        return res.status(400).json(new ApiError(400, "Lead data is invalid", [error.message]));
-    }
-
-    return res.status(500).json(new ApiError(500, fallbackMessage, [error?.message ?? "Unknown server error"]));
-};
 
 const hasValue = (value) => typeof value === "string"
     ? value.trim().length > 0
@@ -33,7 +21,7 @@ const createLead = async (req, res) => {
 
     try {
         const lead = await Lead.create({ firstname, lastname, email, phone, category, services, description });
-        return res.status(201).json(new ApiResponse(201, "Lead created successfully", lead));
+        return sendApiResponse(res, 201, "Lead created successfully", lead);
     } catch (error) {
         return sendLeadError(res, error, "Failed to create lead");
     }
@@ -43,7 +31,7 @@ const createLead = async (req, res) => {
 const getAllLeads = async (_req, res) => {
     try {
         const leads = await Lead.find().sort({ createdAt: -1 });
-        return res.status(200).json(new ApiResponse(200, "Leads retrieved successfully", leads));
+        return sendApiResponse(res, 200, "Leads retrieved successfully", leads);
     } catch (error) {
         return sendLeadError(res, error, "Failed to retrieve leads");
     }
@@ -89,7 +77,7 @@ const updateLead = async (req, res) => {
             return res.status(409).json(new ApiError(409, "Lead changed while this update was being saved. Reload and try again.", []));
         }
 
-        return res.status(200).json(new ApiResponse(200, "Lead updated successfully", updatedLead));
+        return sendApiResponse(res, 200, "Lead updated successfully", updatedLead);
     } catch (error) {
         return sendLeadError(res, error, "Failed to update lead");
     }
@@ -140,7 +128,7 @@ const updateLeadStatus = async (req, res) => {
         if (!updatedLead) {
             return res.status(409).json(new ApiError(409, "Lead status changed while this update was being saved. Reload and try again.", []));
         }
-        return res.status(200).json(new ApiResponse(200, "Lead status and note updated successfully", updatedLead));
+        return sendApiResponse(res, 200, "Lead status and note updated successfully", updatedLead);
     } catch (error) {
         return sendLeadError(res, error, "Failed to update lead status");
     }
@@ -157,7 +145,7 @@ const deleteLead = async (req, res) => {
         if (!deletedLead) {
             return res.status(404).json(new ApiError(404, "Lead not found", []));
         }
-        return res.status(200).json(new ApiResponse(200, "Lead deleted successfully", { id: deletedLead._id }));
+        return sendApiResponse(res, 200, "Lead deleted successfully", { id: deletedLead._id });
     } catch (error) {
         return sendLeadError(res, error, "Failed to delete lead");
     }

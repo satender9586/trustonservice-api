@@ -69,6 +69,11 @@ const ServiceSchema = new mongoose.Schema({
         type: Number,
         default: 0
     },
+    warrantyDays: {
+        type: Number,
+        min: 0,
+        default: 0
+    },
 }, { timestamps: true });
 
 

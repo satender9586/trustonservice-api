@@ -5,10 +5,12 @@ const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
 const { rateLimit } = require("express-rate-limit");
 const mongoose = require("mongoose");
+const { sendApiError, handleApiError } = require("./src/utils/responseHandler");
 const connectDB = require("./src/config/DB.connection");
 const authRoutes = require("./src/routes/auth.routes");
 const leadRoutes = require("./src/routes/lead.routes");
 const bookingRoutes = require("./src/routes/booking.routes");
+const employeeRoutes = require("./src/routes/employee.routes");
 
 const app = express();
 let databaseConnection;
@@ -51,7 +53,7 @@ const createRateLimiter = (limit, message) => rateLimit({
     limit,
     standardHeaders: "draft-8",
     legacyHeaders: false,
-    handler: (_req, res) => res.status(429).json({ statusCode: 429, message, success: false, error: [] }),
+    handler: (_req, res) => sendApiError(res, 429, message),
 });
 const authRateLimit = createRateLimiter(20, "Too many authentication requests. Try again later.");
 const publicLeadRateLimit = createRateLimiter(30, "Too many lead submissions. Try again later.");
@@ -66,12 +68,13 @@ app.use("/api/v1/auth", authRateLimit, authRoutes);
 app.post("/api/v1/leads/create-lead", publicLeadRateLimit);
 app.use("/api/v1/leads", leadRoutes);
 app.use("/api/v1/bookings", bookingRoutes);
+app.use("/api/v1/employee", employeeRoutes);
 
-app.use((_req, res) => res.status(404).json({ statusCode: 404, message: "Route not found", success: false, error: [] }));
+app.use((_req, res) => sendApiError(res, 404, "Route not found"));
 app.use((error, _req, res, _next) => {
-    const statusCode = error.statusCode || error.status || (error.message === "Origin is not allowed by CORS" ? 403 : 500);
-    if (statusCode >= 500) console.error("Request failed:", error);
-    return res.status(statusCode).json({ statusCode, message: statusCode >= 500 ? "Internal server error" : error.message, success: false, error: [] });
+    if (error.message === "Origin is not allowed by CORS") return sendApiError(res, 403, "Origin is not allowed by CORS");
+    if ((error.statusCode || error.status || 500) >= 500) console.error("Request failed:", error);
+    return handleApiError(res, error, "Internal server error");
 });
 
 const startServer = async () => {

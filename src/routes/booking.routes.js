@@ -7,6 +7,8 @@ const {
     getBookings,
     getBookingById,
     assignBooking,
+    addBookingAdditionalItem,
+    finalizeAdminBookingPrice,
     updateBooking,
     deleteBooking,
 } = require("../controllers/booking.controller");
@@ -20,6 +22,8 @@ router.post("/", createBooking);
 router.get("/", getBookings);
 router.get("/:id", getBookingById);
 router.post("/:id/assign", assignBooking);
+router.post("/:id/items", addBookingAdditionalItem);
+router.post("/:id/finalize-price", finalizeAdminBookingPrice);
 router.patch("/:id", updateBooking);
 router.delete("/:id", deleteBooking);
 

@@ -24,6 +24,14 @@ const AddressSchema = mongoose.Schema({
 
 })
 
+const EmployeeFeedbackSchema = new mongoose.Schema({
+    booking: { type: mongoose.Schema.Types.ObjectId, ref: "Booking", required: true },
+    employee: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    rating: { type: Number, required: true, min: 1, max: 5 },
+    message: { type: String, required: true, trim: true, minlength: 2, maxlength: 1000 },
+    submittedAt: { type: Date, default: Date.now },
+});
+
 const CustomerSchema = mongoose.Schema({
     firstName : {
         type: String,
@@ -59,7 +67,8 @@ const CustomerSchema = mongoose.Schema({
             type:mongoose.Schema.Types.ObjectId,
             ref:"Booking",
         }
-    ]
+    ],
+    employeeFeedback: { type: [EmployeeFeedbackSchema], default: [] },
    
 
 },{timestamps:true})

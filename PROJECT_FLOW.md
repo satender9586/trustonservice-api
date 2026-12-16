@@ -45,14 +45,14 @@ The canonical design uses lead states `new → follow_up → converted/lost`. Th
 
 `pending → assigned → accepted → in_progress → completed → payment_received → closed`
 
-Employee rejection returns an assigned booking to `pending` with the rejection reason retained in assignment history. Cancellation is available before completion and must record a reason. The current API has a dedicated assign/reassign endpoint and stores assignment history, but does not yet enforce the complete transition machine, employee acceptance/rejection, availability checks, or cancellation reasons.
+Employee rejection returns an assigned booking to `pending` with the rejection reason retained in assignment history. The employee API enforces `assigned → accepted → on_the_way → inprogress → completed`, stores completion notes/time, and allows one employee-authored customer rating/message after completion. After inspection, the employee or admin can add customer-approved price items; the server recalculates the total and requires price finalization before completion. Cancellation is available before completion and must record a reason. Employee availability checks and cancellation reasons remain future work.
 
 ## Customers, employees, payments, and complaints
 
 - Customers are identified and reused by email or phone in the current conversion code. The design calls for phone as the canonical identity and supports multiple addresses and full booking/complaint history.
 - Direct-call booking creates or reuses a customer, then stores the booking reference in customer history.
-- Booking assignment sets `assignedTo` to a user whose role is `employee` and appends an assignment history record. The design calls for employee availability/active checks, acceptance/rejection, and employee-specific job access; these controls remain future work.
-- Payments, employee job execution, complaint/warranty management, activity logs, notifications, and report routes are not yet implemented in this API.
+- Booking assignment sets `assignedTo` to a user whose role is `employee` and appends assignment history. Employee routes limit job views and actions to the authenticated employee's own assignments, require a reason to reject, support inspection-based price items with customer approval, and save completed-job feedback on both booking and customer. The design's employee availability/active checks remain future work.
+- Payments, complaint/warranty management, activity logs, notifications, and report routes are not yet implemented in this API.
 - The design specifies soft deletion. Current lead and booking DELETE endpoints are hard deletes and should be changed to soft delete before production use.
 
 ## Current API and persistence
@@ -62,11 +62,12 @@ flowchart LR
   A[Admin panel or public enquiry form] --> B[Express routes]
   B --> C[Auth middleware for protected routes]
   C --> D[Controllers and validation]
-  D --> E[Mongoose models]
-  E --> F[(MongoDB)]
+  D --> E[Domain services]
+  E --> F[Mongoose models]
+  F --> G[(MongoDB)]
 ```
 
-MongoDB is the source of truth. The app validates environment settings, connects to MongoDB before listening, sets request/body limits, restricts credentialed CORS to configured origins, applies Helmet security headers and auth/lead rate limits, and handles health checks, 404s, request errors, and graceful shutdown. Access and refresh tokens are sent as HttpOnly cookies by the auth controller; the middleware also accepts a Bearer access token. Booking routes and lead list/update/delete routes require authentication; public lead creation is available for the website enquiry form. Fine-grained role-based authorization is not implemented yet. Multi-instance rate limiting needs a shared store, and the design requires RBAC for every protected route and no token/password fields in API responses; verify and harden auth responses before connecting production clients.
+MongoDB is the source of truth. The app validates environment settings, connects to MongoDB before listening, sets request/body limits, restricts credentialed CORS to configured origins, applies Helmet security headers and auth/lead rate limits, and handles health checks, 404s, request errors, and graceful shutdown. Access and refresh tokens are sent as HttpOnly cookies by the auth controller; the middleware also accepts a Bearer access token. Booking routes and lead list/update/delete routes require authentication; public lead creation is available for the website enquiry form. Authentication and employee booking workflows are in services; controllers use the shared `utils/responseHandler.js`. Public registration creates customer accounts only and auth responses omit passwords. Fine-grained role-based authorization is still incomplete across all protected routes. Multi-instance rate limiting needs a shared store.
 
 ## Development phases
 
@@ -74,8 +75,8 @@ Roadmap follows the attached design and is not a claim that these features exist
 
 | Phase | Scope | State |
 | --- | --- | --- |
-| MVP foundation | Auth, role checks, users/employees, categories/services, customers, leads and follow-ups | Partial: auth and lead routes exist; the remaining modules and hardening are pending |
-| MVP operations | Lead conversion, bookings, assignment history, employee acceptance/rejection, job updates, completion, payments, dashboard, activity log writes | Partial: lead conversion and basic booking CRUD exist; lifecycle and related modules are pending |
+| MVP foundation | Auth, role checks, users/employees, categories/services, customers, leads and follow-ups | Partial: auth and lead routes exist; role checks still need a systematic pass |
+| MVP operations | Lead conversion, bookings, assignment history, employee acceptance/rejection, job updates, inspection pricing, completion, payments, dashboard, activity log writes | Partial: lead conversion, booking CRUD, employee workflow, and itemized pricing exist; payments, dashboard, and audit writes are pending |
 | Phase 2 | Complaints/warranty, calendar, reports, activity log viewer, notifications, reminders, earnings and invoices | Planned |
 | Phase 3 | Online payments, WhatsApp, customer login, multi-branch and mobile apps | Planned |
 
@@ -90,13 +91,17 @@ The API package currently provides `npm start` and `npm run dev`. The configured
 
 ## Next steps
 
-- [ ] Fix auth model/controller integration, protect registration, redact passwords, and add role-based access checks.
+- [x] Fix auth model/controller integration, restrict public registration to customer accounts, and redact passwords.
+- [ ] Add a systematic role-based access check to every protected route.
 - [ ] Implement service/category CRUD and customer CRUD/history/address routes.
 - [ ] Add lead follow-up records, lost reason, search/filter/pagination, and safe conversion behavior.
-- [ ] Enforce booking state transitions; add assignment history, active/available employee checks, reject/cancel reasons, completion and warranty calculation.
+- [ ] Add employee active/availability checks; add admin cancellation/closure endpoints with reasons and payment validation.
 - [ ] Add payment records and payment-state rules; close only fully paid bookings.
-- [ ] Add employee job routes and panel permissions.
+- [x] Add employee job routes for assigned work, accept/reject, status progression, completion notes, and customer feedback.
+- [x] Add employee/admin-approved additional price items, running totals, and price finalization before job completion.
+- [ ] Add employee availability checks, assignment calendar, and employee profile/skills routes.
 - [ ] Add complaint/warranty workflows linked to completed bookings.
 - [ ] Replace hard deletes with soft deletion and add audit logging.
-- [ ] Add input validation, centralized error handling, indexes, transactions where supported, and API tests from the design checklist.
+- [x] Add shared success/error response helpers and use services for auth, pricing, and employee booking workflows.
+- [ ] Add request validation schemas, indexes, transactions where supported, and API tests from the design checklist.
 - [ ] Keep [README.md](README.md) and this project flow in sync whenever an API contract or workflow changes.
