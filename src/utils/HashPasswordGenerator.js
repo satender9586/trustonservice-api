@@ -2,8 +2,7 @@ const bcrypt = require("bcrypt")
 
 const hashPasswordGenerator = async (incomeingPassword) => {
     try{
-        const hashPassword = bcrypt.hash(incomeingPassword,10) 
-        return hashPassword;
+        return await bcrypt.hash(incomeingPassword, 10);
     }catch(error){
         throw new Error("Hash password generate fail ", error)
     }

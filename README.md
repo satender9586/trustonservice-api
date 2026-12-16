@@ -13,7 +13,7 @@ The server defaults to port `3000`. Configure the MongoDB connection and token s
 
 Required startup settings are `MONGO_URI`, `JWT_SECRET`, and `JWT_REFRESH_SECRET`. In production, also set `ALLOWED_ORIGINS` to a comma-separated list of trusted frontend origins, `NODE_ENV=production`, and `PORT`. Set `TRUST_PROXY_HOPS` only when deployed behind a known reverse proxy. The server validates configuration and connects to MongoDB before it starts listening.
 
-`GET /health` reports whether MongoDB is connected. Helmet applies standard HTTP security headers. Authentication requests are limited to 20 per IP per 15 minutes, public lead submissions to 30, and public complaint submissions to 10. The current limiter uses in-memory storage; multi-instance deployments should configure a shared store such as Redis.
+`GET /health` reports whether MongoDB is connected. Helmet applies standard HTTP security headers. Authentication requests are limited to 20 per IP per 15 minutes, public lead submissions to 30, and public complaint and review submissions to 10 each. The current limiter uses in-memory storage; multi-instance deployments should configure a shared store such as Redis.
 
 All API routes use the `/api/v1` prefix. Send JSON requests with `Content-Type: application/json`. Protected endpoints accept the `accessToken` HttpOnly cookie or `Authorization: Bearer <access-token>`. Successful responses use `{ "statusCode", "message", "data", "success" }`; errors use `{ "statusCode", "message", "success", "error" }`.
 
@@ -29,6 +29,7 @@ All API routes use the `/api/v1` prefix. Send JSON requests with `Content-Type: 
 | `POST` | `/api/v1/auth/login` | Public | Login and set access/refresh cookies |
 | `POST` | `/api/v1/auth/logout` | Authenticated | Clear token cookies |
 | `POST` | `/api/v1/auth/refresh-token` | Authenticated by current router | Rotate tokens using refresh cookie |
+| `POST` | `/api/v1/auth/change-password` | Authenticated | Change own password; required before a new employee account can access other routes |
 
 Register payload:
 
@@ -180,7 +181,7 @@ Assignment payload:
 }
 ```
 
-Only an authenticated admin or manager can call this endpoint. It verifies that the selected user has role `employee`, requires a `confirmed` booking (or an already assigned/accepted booking for reassignment), sets `assignedTo`, changes the status to `assigned`, and records assignment and status history. If an employee rejects an assignment with a reason, the booking returns to `confirmed` for reassignment. Conditional updates prevent a concurrent assignment from silently replacing another one. Employee availability checks remain future work because the user schema has no availability field.
+Only an authenticated admin or manager can call this endpoint. It verifies that the selected user has role `employee`, requires a `confirmed` booking (or an already assigned/accepted booking for reassignment), checks the employee profile's active status, availability, configured service skill/area, working schedule, blocked dates, and overlapping bookings, then sets `assignedTo`, changes the status to `assigned`, and records assignment and status history. If an employee rejects an assignment with a reason, the booking returns to `confirmed` for reassignment. Conditional updates prevent a concurrent assignment from silently replacing another one.
 
 Booking edit payload example:
 
@@ -269,6 +270,108 @@ Feedback payload (only after completion):
 
 This is an employee-authored rating/message about the customer, not a customer review. Rating must be an integer from 1 to 5; the message must contain 2–1000 characters. The API stores it on the booking and the customer's `employeeFeedback` history, and only permits one feedback entry per booking.
 
+## Employee management
+
+Employees are login accounts with role `employee`, plus a separate Employee profile for employment details, skills, credentials, weekly hours, and blocked dates. Admin/manager routes manage that profile. Employee IDs in these routes are Employee profile IDs; booking assignment uses the linked `user._id`.
+
+| Method | Route | Access | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/employees` | Admin/manager | Create employee login and profile |
+| `GET` | `/api/v1/employees` | Admin/manager | Search/filter by status, availability, service, area, department; includes booking and review metrics |
+| `GET` | `/api/v1/employees/available?serviceId=...&scheduleAt=...&address=...` | Admin/manager | Find active, qualified employees who can take a booking at that time |
+| `GET` | `/api/v1/employees/:id` | Admin/manager | View full profile, employment details, and metrics |
+| `PATCH` | `/api/v1/employees/:id` | Admin/manager | Update contact, skills, credentials, schedule, and profile details |
+| `PATCH` | `/api/v1/employees/:id/status` | Admin/manager | Activate, deactivate, place on leave, or suspend |
+| `POST` | `/api/v1/employees/:id/reset-password` | Admin/manager | Issue a temporary password; employee must change it |
+| `GET` | `/api/v1/employees/:id/work-history` | Admin/manager | View assigned bookings, complaints, reviews, and attendance |
+| `GET` | `/api/v1/employees/:id/attendance` | Admin/manager | View attendance by date range |
+| `GET` | `/api/v1/employees/:id/rejects` | Admin/manager | View rejected assignment history with reasons |
+| `GET` | `/api/v1/employees/me` | Employee | View own profile and performance metrics |
+| `PATCH` | `/api/v1/employees/me` | Employee | Update own name, phone, address, and emergency contact |
+| `PATCH` | `/api/v1/employees/me/availability` | Employee | Set self-service availability to available or offline |
+| `GET` | `/api/v1/employees/me/work-history` | Employee | View own work history |
+| `GET` | `/api/v1/employees/me/reviews` | Employee | View approved customer reviews |
+| `POST` | `/api/v1/employees/me/attendance/check-in` | Employee | Clock in for the business-local date |
+| `POST` | `/api/v1/employees/me/attendance/check-out` | Employee | Clock out and optionally record a note |
+| `GET` | `/api/v1/employees/me/attendance` | Employee | View own attendance by date range |
+| `GET` | `/api/v1/employee/home` | Employee | View current jobs, workload/review counts, and today's attendance |
+| `POST` | `/api/v1/employee/jobs/:id/photos` | Assigned employee | Add before/after proof photo URL and optional caption |
+| `POST` | `/api/v1/employee/jobs/:id/payment` | Assigned employee | Record a cash or UPI payment against the completed balance |
+
+Create employee payload example:
+
+```json
+{
+  "firstname": "Aman",
+  "lastname": "Verma",
+  "email": "aman.tech@example.com",
+  "phone": "9876543210",
+  "temporaryPassword": "ChangeMe123",
+  "jobTitle": "Senior AC Technician",
+  "department": "HVAC",
+  "employmentType": "full_time",
+  "skills": ["<serviceObjectId>"],
+  "serviceAreas": ["Indiranagar", "Whitefield"],
+  "availability": "available",
+  "weeklyAvailability": [
+    { "dayOfWeek": 1, "isWorkingDay": true, "startTime": "09:00", "endTime": "18:00" },
+    { "dayOfWeek": 0, "isWorkingDay": false }
+  ],
+  "emergencyContact": { "name": "Riya Verma", "relationship": "Sibling", "phone": "9876501234" }
+}
+```
+
+Weekly days use `0` for Sunday through `6` for Saturday and times use `HH:mm`. When omitted, availability defaults to Monday–Saturday, 09:00–18:00 in `BUSINESS_TIMEZONE` (default `Asia/Kolkata`). Assignment checks active employment/account, manual availability, service skill (when skills are configured), service area (when configured), working hours, blocked dates, service duration, and overlapping assigned work. Deactivation is rejected while the employee has assigned/accepted/in-progress bookings, and deactivated accounts are rejected by authentication middleware immediately. Accepting a booking marks the employee busy; rejection or completion releases them as available. Employee assignment counters update alongside those actions. Check-in is limited to one record per local date; a check-out closes the open attendance record. Photo endpoints store HTTPS asset URLs; the frontend must upload the image to the configured object store first (binary upload/storage signing is not implemented in this API).
+
+Employee job progression is `assigned → accepted → on_the_way → inprogress → completed`. Rejecting requires `{ "reason": "..." }` and returns the booking to `confirmed` for reassignment. Completion requires a finalized customer-approved amount, completion notes, and both a before and after proof photo. Proof photos use `{ "kind": "before|after", "url": "https://...", "caption": "optional" }`; before photos are accepted before/during work and after photos during/after work. Employee-authored customer feedback is a separate one-time rating/message about the customer. Payment collection is allowed only after completion and price finalization, and only up to the remaining amount. Payload: `{ "amount": 1200, "method": "upi", "reference": "UPI-transaction-id", "note": "optional" }` (`reference` is required for UPI); cash uses `method: "cash"`. Partial and full balances are reflected in `paidamount` and `paymentStatus` on the booking; payment records remain in employee job/work history.
+
+## Customer reviews
+
+Customer reviews are separate from the employee-authored `customerFeedback` on a booking. A customer review rates the service/employee; it must belong to a completed booking and is hidden from public listings until an admin/manager approves it. A booking can receive one customer review.
+
+| Method | Route | Access | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/reviews/intake` | Public, rate limited | Submit using booking number and registered phone |
+| `POST` | `/api/v1/reviews/intake/status` | Public, rate limited | Retrieve own review status using booking number and registered phone |
+| `PATCH` | `/api/v1/reviews/intake` | Public, rate limited | Edit a public pending/rejected review and resubmit it |
+| `GET` | `/api/v1/reviews/public` | Public | List approved reviews; optional `serviceId`, `employeeId`, `limit` filters |
+| `GET` | `/api/v1/reviews/public/summary` | Public | Approved average rating, count, and star distribution |
+| `GET` | `/api/v1/reviews/mine/reviewable-bookings` | Customer | List completed bookings not yet reviewed |
+| `GET` | `/api/v1/reviews/mine` | Customer | View own reviews and moderation status |
+| `POST` | `/api/v1/reviews` | Customer | Submit a review for an owned completed booking |
+| `PATCH` | `/api/v1/reviews/:id` | Review author | Edit own pending/rejected review and resubmit |
+| `GET` | `/api/v1/reviews` | Admin/manager | Search reviews by status, service, employee, and rating |
+| `GET` | `/api/v1/reviews/:id` | Admin/manager | View review and moderation history |
+| `PATCH` | `/api/v1/reviews/:id/moderation` | Admin/manager | Approve, reject, or hide a review |
+| `POST` | `/api/v1/reviews/:id/response` | Admin/manager | Add a public business response to an approved review |
+
+Review payload (signed-in customer):
+
+```json
+{
+  "bookingId": "<completedBookingObjectId>",
+  "rating": 5,
+  "title": "Excellent repair",
+  "message": "The technician arrived on time and the AC is cooling well again."
+}
+```
+
+Customers can also use the public intake with `bookingNumber` and the phone on the booking. Both flows require a completed service, an assigned employee, and an unused booking review slot. Reviews enter `pending`; moderators set `approved`, `rejected`, or `hidden`. Public review listings never include customer contact details. Rejected reviews can be edited by their author and return to moderation. An admin response is visible alongside the approved review. Employee rating metrics use approved reviews only.
+
+Public website intake payload (no customer login is required):
+
+```json
+{
+  "bookingNumber": "BK-1765812600000-4832",
+  "phone": "9876543210",
+  "rating": 5,
+  "title": "Excellent repair",
+  "message": "The technician arrived on time and the AC is cooling well again."
+}
+```
+
+Status lookup payload is `{ "bookingNumber": "BK-...", "phone": "9876543210" }`; edit uses the same credentials plus `rating`, optional `title`, and `message`. The public route is rate limited. For customers who do have an account, the API offers reviewable-booking lookup, private review status/history, and edit/resubmit of pending or rejected reviews. Moderation history, business response, customer history, booking history, public approved review display, and employee review metrics all use the same review record.
+
 ## Complaint management
 
 Customers can report a problem after a service is completed using the booking number and phone number already registered on that booking. The API checks both values and accepts complaints only for completed bookings. The original booking stays completed as the record of the first visit; the complaint is a linked follow-up case, so its assignment, investigation, resolution, closure, and reopening do not erase the original service history.
@@ -316,6 +419,6 @@ Complaint statuses are `open`, `in_progress`, `escalated`, `resolved`, `closed`,
 
 ## Current scope and design gaps
 
-Implemented API modules are auth, leads, bookings with confirmation, assignment/status history and itemized price finalization, employee job acceptance/rejection/status/completion/feedback, and complaints linked to completed bookings. Customer, category, and service models support booking creation and history, but these modules do not yet have their own CRUD routes. Remaining design gaps include payment records, warranty claim automation, soft deletion, activity logs, notifications, complete RBAC for other modules, and pagination.
+Implemented API modules are auth, leads, bookings with confirmation, assignment/status history, itemized price finalization, employee account/profile/availability/attendance/work-history management, employee job execution with proof-photo metadata and payment collection, employee complaint work, customer review submission/moderation, and complaint cases linked to completed bookings. Customer, category, and service models support booking creation and history, but these modules do not yet have their own CRUD routes. Remaining design gaps include upload signing/storage, admin booking closure/cancellation and refunds, warranty claim automation, soft deletion, activity logs, notifications, complete RBAC for other modules, and pagination.
 
-Booking assignment records the employee and reassignment history, and the employee routes restrict actions to the current assignee. Assignment does not yet check employee availability. Allowed deletes permanently remove records, while the design requires soft delete. Booking deletion is limited to unassigned pending/confirmed records, and linked leads cannot be deleted. See [PROJECT_FLOW.md](PROJECT_FLOW.md) for the roadmap and workflow status.
+Booking assignment records the employee and reassignment history, and the employee routes restrict actions to the current assignee. Assignment checks profile availability, service skill/area where configured, and overlapping work. Allowed deletes permanently remove records, while the design requires soft delete. Booking deletion is limited to unassigned pending/confirmed records, and linked leads cannot be deleted. See [PROJECT_FLOW.md](PROJECT_FLOW.md) for the roadmap and workflow status.

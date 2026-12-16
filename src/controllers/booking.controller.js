@@ -9,6 +9,8 @@ const ApiError = require("../utils/ApiError");
 const { handleApiError: sendError, sendApiResponse } = require("../utils/responseHandler");
 const { addAdditionalItem, finalizeBookingPrice } = require("../services/booking-pricing.service");
 const { confirmBooking: confirmBookingWorkflow } = require("../services/booking-management.service");
+const { assertEmployeeAvailableForBooking } = require("../services/employee.service");
+const { recordEmployeeStat } = require("../services/employee-stats.service");
 
 const bookingStatuses = new Set(["pending", "confirmed", "assigned", "accepted", "on_the_way", "inprogress", "completed", "cancelled", "closed"]);
 const confirmBooking = async (req, res) => {
@@ -53,7 +55,7 @@ const isValidId = (id) => mongoose.isObjectIdOrHexString(id);
 const populateBooking = (query) => query
     .populate({
         path: "customer",
-        select: "firstName lastname phone email employeeFeedback",
+        select: "firstName lastname phone email employeeFeedback complaints reviews",
         populate: { path: "employeeFeedback.employee", select: "firstname lastname" },
     })
     .populate("category", "categoryname")
@@ -65,7 +67,8 @@ const populateBooking = (query) => query
     .populate("additionalItems.addedBy", "firstname lastname role")
     .populate("priceFinalizedBy", "firstname lastname")
     .populate("lead", "firstname lastname email phone status")
-    .populate("complaints", "complaintNumber subject status priority createdAt assignedTo");
+    .populate("complaints", "complaintNumber subject status priority createdAt assignedTo")
+    .populate("customerReview", "rating title message status businessResponse createdAt");
 
 // Confirmed leads appear in this endpoint until a booking is created for them.
 const getEligibleLeads = async (_req, res) => {
@@ -265,8 +268,8 @@ const assignBooking = async (req, res) => {
 
     try {
         const [booking, employee] = await Promise.all([
-            Booking.findById(id).select("status assignedTo"),
-            User.findOne({ _id: employeeId, role: "employee" }).select("_id"),
+            Booking.findById(id).select("status assignedTo scheduleAt service address"),
+            User.findOne({ _id: employeeId, role: "employee", isActive: true }).select("_id"),
         ]);
         if (!booking) return res.status(404).json(new ApiError(404, "Booking not found", []));
         if (!employee) return res.status(404).json(new ApiError(404, "Employee not found", []));
@@ -276,6 +279,15 @@ const assignBooking = async (req, res) => {
         if (String(booking.assignedTo) === String(employee._id)) {
             return res.status(409).json(new ApiError(409, "This employee is already assigned to the booking", []));
         }
+        const service = await Service.findById(booking.service).select("durationMinutes");
+        await assertEmployeeAvailableForBooking({
+            userId: employee._id,
+            bookingId: booking._id,
+            scheduleAt: booking.scheduleAt,
+            durationMinutes: service?.durationMinutes ?? 60,
+            serviceId: booking.service,
+            address: booking.address,
+        });
 
         const previousAssignee = booking.assignedTo ?? null;
         const update = {
@@ -309,6 +321,8 @@ const assignBooking = async (req, res) => {
         if (!updated) {
             return res.status(409).json(new ApiError(409, "Booking assignment changed while this update was being saved. Reload and try again.", []));
         }
+
+        await recordEmployeeStat(employee._id, "totalAssigned");
 
         return sendApiResponse(res, 200, "Booking assigned successfully", await populateBooking(Booking.findById(updated._id)));
     } catch (error) {

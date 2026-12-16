@@ -69,6 +69,7 @@ const ServiceSchema = new mongoose.Schema({
         type: Number,
         default: 0
     },
+    durationMinutes: { type: Number, min: 15, max: 1440, default: 60 },
     warrantyDays: {
         type: Number,
         min: 0,

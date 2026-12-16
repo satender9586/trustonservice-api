@@ -35,7 +35,7 @@ const UserSchema = new mongoose.Schema(
       required: true,
       trim: true,
       minlength: 4,
-      maxlength: 20,
+      maxlength: 255,
     },
     phone: {
       type: String,
@@ -55,6 +55,8 @@ const UserSchema = new mongoose.Schema(
       },
       default: "customer",
     },
+    isActive: { type: Boolean, default: true, index: true },
+    mustChangePassword: { type: Boolean, default: false },
   },
   {
     timestamps: true,

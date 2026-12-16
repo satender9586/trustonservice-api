@@ -12,6 +12,8 @@ const leadRoutes = require("./src/routes/lead.routes");
 const bookingRoutes = require("./src/routes/booking.routes");
 const employeeRoutes = require("./src/routes/employee.routes");
 const complaintRoutes = require("./src/routes/complient.routes");
+const employeeManagementRoutes = require("./src/routes/employee-management.routes");
+const reviewRoutes = require("./src/routes/review.routes");
 
 const app = express();
 let databaseConnection;
@@ -59,6 +61,7 @@ const createRateLimiter = (limit, message) => rateLimit({
 const authRateLimit = createRateLimiter(20, "Too many authentication requests. Try again later.");
 const publicLeadRateLimit = createRateLimiter(30, "Too many lead submissions. Try again later.");
 const publicComplaintRateLimit = createRateLimiter(10, "Too many complaint submissions. Try again later.");
+const publicReviewRateLimit = createRateLimiter(10, "Too many review submissions. Try again later.");
 
 app.get("/health", (_req, res) => {
     const connected = mongoose.connection.readyState === 1;
@@ -71,6 +74,11 @@ app.post("/api/v1/leads/create-lead", publicLeadRateLimit);
 app.use("/api/v1/leads", leadRoutes);
 app.use("/api/v1/bookings", bookingRoutes);
 app.use("/api/v1/employee", employeeRoutes);
+app.use("/api/v1/employees", employeeManagementRoutes);
+app.post("/api/v1/reviews/intake", publicReviewRateLimit);
+app.patch("/api/v1/reviews/intake", publicReviewRateLimit);
+app.post("/api/v1/reviews/intake/status", publicReviewRateLimit);
+app.use("/api/v1/reviews", reviewRoutes);
 app.post("/api/v1/complaints/intake", publicComplaintRateLimit);
 app.use("/api/v1/complaints", complaintRoutes);
 

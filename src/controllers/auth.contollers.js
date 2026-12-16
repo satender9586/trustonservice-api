@@ -1,5 +1,5 @@
 const { sendApiResponse, handleApiError } = require("../utils/responseHandler");
-const { registerUser, loginUser, refreshUserTokens } = require("../services/auth.service");
+const { registerUser, loginUser, refreshUserTokens, changeOwnPassword } = require("../services/auth.service");
 
 const isProduction = process.env.NODE_ENV === "production";
 const accessCookieOptions = {
@@ -57,6 +57,15 @@ const refreshToken = async (req, res) => {
     }
 };
 
-module.exports = { userRegister, userLogin, userLogout, refreshToken };
+const changePassword = async (req, res) => {
+    try {
+        await changeOwnPassword(req.user.id, req.body);
+        return sendApiResponse(res, 200, "Password changed successfully", []);
+    } catch (error) {
+        return handleApiError(res, error, "Failed to change password");
+    }
+};
+
+module.exports = { userRegister, userLogin, userLogout, refreshToken, changePassword };
 
 

@@ -22,6 +22,11 @@ const getMyJobs = (req, res) => {
     return run(res, "Failed to retrieve employee jobs", async () => sendApiResponse(res, 200, "Employee jobs retrieved successfully", await employeeBooking.getEmployeeJobs(req.user.id, req.query.status)));
 };
 
+const getMyHome = (req, res) => {
+    if (!validateEmployee(req, res)) return;
+    return run(res, "Failed to retrieve employee home", async () => sendApiResponse(res, 200, "Employee home retrieved successfully", await employeeBooking.getEmployeeHome(req.user.id)));
+};
+
 const getMyJobById = (req, res) => {
     if (!validateEmployee(req, res) || !validateBookingId(req.params.id, res)) return;
     return run(res, "Failed to retrieve booking", async () => sendApiResponse(res, 200, "Assigned booking retrieved successfully", await employeeBooking.getEmployeeJob(req.params.id, req.user.id)));
@@ -84,4 +89,26 @@ const addCustomerFeedback = (req, res) => {
     return run(res, "Failed to save customer feedback", async () => sendApiResponse(res, 201, "Customer feedback saved", await employeeBooking.addEmployeeFeedback(req.params.id, req.user.id, rating, message)));
 };
 
-module.exports = { getMyJobs, getMyJobById, acceptJob, rejectJob, addEmployeePriceItem, finalizeEmployeePrice, updateJobStatus, addCustomerFeedback };
+const addWorkPhoto = (req, res) => {
+    if (!validateEmployee(req, res) || !validateBookingId(req.params.id, res)) return;
+    const body = req.body ?? {};
+    if (Object.keys(body).some((key) => !["kind", "url", "caption"].includes(key))) return sendApiError(res, 400, "Only kind, url, and caption are supported");
+    if (!["before", "after"].includes(body.kind) || typeof body.url !== "string" || !/^https:\/\//i.test(body.url.trim()) || body.url.trim().length > 2000) return sendApiError(res, 400, "kind must be before or after and url must be a valid HTTPS asset URL");
+    if (body.caption !== undefined && (typeof body.caption !== "string" || body.caption.trim().length > 500)) return sendApiError(res, 400, "caption must be 500 characters or fewer");
+    return run(res, "Failed to save work photo", async () => sendApiResponse(res, 201, "Work photo saved", await employeeBooking.addWorkPhoto(req.params.id, req.user.id, { kind: body.kind, url: body.url.trim(), caption: body.caption?.trim() })));
+};
+
+const collectPayment = (req, res) => {
+    if (!validateEmployee(req, res) || !validateBookingId(req.params.id, res)) return;
+    const body = req.body ?? {};
+    if (Object.keys(body).some((key) => !["amount", "method", "reference", "note"].includes(key))) return sendApiError(res, 400, "Unsupported payment fields");
+    const amount = Number(body.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || Math.abs(Math.round(amount * 100) - amount * 100) > 1e-8) return sendApiError(res, 400, "amount must be a positive value with at most two decimal places");
+    if (!["cash", "upi"].includes(body.method)) return sendApiError(res, 400, "method must be cash or upi");
+    if (body.method === "upi" && (typeof body.reference !== "string" || !body.reference.trim())) return sendApiError(res, 400, "UPI payments require a transaction reference");
+    if (body.reference !== undefined && (typeof body.reference !== "string" || body.reference.trim().length > 120)) return sendApiError(res, 400, "reference must be 120 characters or fewer");
+    if (body.note !== undefined && (typeof body.note !== "string" || body.note.trim().length > 500)) return sendApiError(res, 400, "note must be 500 characters or fewer");
+    return run(res, "Failed to collect payment", async () => sendApiResponse(res, 201, "Payment collected", await employeeBooking.collectPayment(req.params.id, req.user.id, { amount, method: body.method, reference: body.reference?.trim(), note: body.note?.trim() })));
+};
+
+module.exports = { getMyHome, getMyJobs, getMyJobById, acceptJob, rejectJob, addEmployeePriceItem, finalizeEmployeePrice, updateJobStatus, addCustomerFeedback, addWorkPhoto, collectPayment };

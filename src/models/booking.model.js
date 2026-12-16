@@ -104,6 +104,14 @@ const AdditionalItemSchema = new mongoose.Schema({
   addedAt: { type: Date, default: Date.now },
 });
 
+const WorkPhotoSchema = new mongoose.Schema({
+  kind: { type: String, enum: ["before", "after"], required: true },
+  url: { type: String, required: true, trim: true, maxlength: 2000 },
+  caption: { type: String, trim: true, maxlength: 500 },
+  addedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  addedAt: { type: Date, default: Date.now },
+}, { _id: true });
+
 const BookingSchema = mongoose.Schema(
   {
     booking: {
@@ -139,12 +147,15 @@ const BookingSchema = mongoose.Schema(
       ref: "Customer",
       required: true,
     },
+    customerReview: { type: mongoose.Schema.Types.ObjectId, ref: "Review", default: null },
     address: { type: String, required: true, trim: true, maxlength: 500 },
     scheduleAt: { type: Date, required: true },
     baseAmount: { type: Number, min: 0 },
     amount: { type: Number, min: 0, default: 0 },
     paidamount: { type: Number, min: 0, default: 0 },
+    paymentStatus: { type: String, enum: ["unpaid", "partial", "paid"], default: "unpaid" },
     additionalItems: { type: [AdditionalItemSchema], default: [] },
+    workPhotos: { type: [WorkPhotoSchema], default: [] },
     priceFinalized: { type: Boolean, default: false },
     priceFinalizedBy: {
       type: mongoose.Schema.Types.ObjectId,

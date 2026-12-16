@@ -13,9 +13,10 @@ const registerUser = async ({ firstname, lastname, email, password, phone } = {}
     const normalizedFirstName = typeof firstname === "string" ? firstname.trim() : "";
     const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
     const normalizedPhone = typeof phone === "string" ? phone.trim() : "";
-    if (!normalizedFirstName || !normalizedEmail || typeof password !== "string" || !password.trim() || !normalizedPhone) {
+    if (!normalizedFirstName || !normalizedEmail || typeof password !== "string" || !normalizedPhone) {
         throw new ApiError(400, "First name, email, password, and phone are required");
     }
+    if (password.length < 8 || password.length > 72) throw new ApiError(400, "Password must contain 8–72 characters");
 
     const existingUser = await User.findOne({ $or: [{ email: normalizedEmail }, { phone: normalizedPhone }] });
     if (existingUser) throw new ApiError(409, "A user with this email or phone already exists");
@@ -42,8 +43,25 @@ const loginUser = async ({ email, password } = {}) => {
     if (!user || !(await comparePassword(password, user.password))) {
         throw new ApiError(401, "Invalid email or password");
     }
+    if (user.isActive === false) throw new ApiError(403, "This account has been deactivated");
     const tokens = await generateAuthTokenWithRefreshToken(user);
     return { user: safeUser(user), ...tokens };
+};
+
+const changeOwnPassword = async (userId, { currentPassword, newPassword } = {}) => {
+    if (typeof currentPassword !== "string" || typeof newPassword !== "string") {
+        throw new ApiError(400, "Current password and new password are required");
+    }
+    if (newPassword.length < 8 || newPassword.length > 72) {
+        throw new ApiError(400, "New password must contain 8–72 characters");
+    }
+    const user = await User.findById(userId);
+    if (!user || user.isActive === false) throw new ApiError(404, "Active user account not found");
+    if (!(await comparePassword(currentPassword, user.password))) throw new ApiError(401, "Current password is incorrect");
+    user.password = await hashPasswordGenerator(newPassword);
+    user.mustChangePassword = false;
+    await user.save();
+    return true;
 };
 
 const refreshUserTokens = async (refreshToken) => {
@@ -56,8 +74,8 @@ const refreshUserTokens = async (refreshToken) => {
         throw new ApiError(401, "Invalid or expired refresh token");
     }
     const user = await User.findById(decoded.id);
-    if (!user) throw new ApiError(401, "User account is no longer available");
+    if (!user || user.isActive === false) throw new ApiError(401, "User account is no longer available");
     return generateAuthTokenWithRefreshToken(user);
 };
 
-module.exports = { registerUser, loginUser, refreshUserTokens };
+module.exports = { registerUser, loginUser, refreshUserTokens, changeOwnPassword };
