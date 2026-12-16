@@ -1,33 +1,134 @@
-const express = require('express');
+require("dotenv").config();
+const express = require("express");
+const cors = require("cors");
+const cookieParser = require("cookie-parser");
+const helmet = require("helmet");
+const { rateLimit } = require("express-rate-limit");
+const mongoose = require("mongoose");
+const connectDB = require("./src/config/DB.connection");
+const authRoutes = require("./src/routes/auth.routes");
+const leadRoutes = require("./src/routes/lead.routes");
+const bookingRoutes = require("./src/routes/booking.routes");
+
 const app = express();
-require('dotenv').config();
-const connectDB = require('./src/config/DB.connection');
-const cors = require('cors');
-const cookieParser = require('cookie-parser');
-const authRoutes = require('./src/routes/auth.routes');
-const leadRoutes = require('./src/routes/lead.routes');
-const bookingRoutes = require("./src/routes/booking.routes")
+let databaseConnection;
 
-// Connect to MongoDB
-connectDB();
+const isProduction = process.env.NODE_ENV === "production";
+const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+if (!isProduction && !allowedOrigins.length) {
+    allowedOrigins.push("http://localhost:5173", "http://127.0.0.1:5173");
+}
 
+app.disable("x-powered-by");
+app.set("trust proxy", process.env.TRUST_PROXY_HOPS ? Number(process.env.TRUST_PROXY_HOPS) : false);
+app.use(helmet());
 
-// Middleware for parsing JSON and enabling CORS
-app.use(express.json());
-app.use(cors());
+// Connect before opening the listener so health and API traffic reflect DB availability.
+const startDatabase = () => {
+    if (!databaseConnection) databaseConnection = connectDB();
+    return databaseConnection;
+};
+
+app.use(cors({
+    origin(origin, callback) {
+        if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+        return callback(new Error("Origin is not allowed by CORS"));
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    maxAge: 600,
+}));
+app.use(express.json({ limit: "1mb", strict: true }));
+app.use(express.urlencoded({ extended: false, limit: "100kb" }));
 app.use(cookieParser());
 
+const createRateLimiter = (limit, message) => rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ statusCode: 429, message, success: false, error: [] }),
+});
+const authRateLimit = createRateLimiter(20, "Too many authentication requests. Try again later.");
+const publicLeadRateLimit = createRateLimiter(30, "Too many lead submissions. Try again later.");
+
+app.get("/health", (_req, res) => {
+    const connected = mongoose.connection.readyState === 1;
+    return res.status(connected ? 200 : 503).json({ status: connected ? "ok" : "unavailable", database: connected ? "connected" : "disconnected" });
+});
+
 // Routes
-app.use('/api/v1/auth', authRoutes);
-app.use('/api/v1/leads', leadRoutes);
-app.use('/api/v1/booking', bookingRoutes);
+app.use("/api/v1/auth", authRateLimit, authRoutes);
+app.post("/api/v1/leads/create-lead", publicLeadRateLimit);
+app.use("/api/v1/leads", leadRoutes);
+app.use("/api/v1/bookings", bookingRoutes);
 
+app.use((_req, res) => res.status(404).json({ statusCode: 404, message: "Route not found", success: false, error: [] }));
+app.use((error, _req, res, _next) => {
+    const statusCode = error.statusCode || error.status || (error.message === "Origin is not allowed by CORS" ? 403 : 500);
+    if (statusCode >= 500) console.error("Request failed:", error);
+    return res.status(statusCode).json({ statusCode, message: statusCode >= 500 ? "Internal server error" : error.message, success: false, error: [] });
+});
 
+const startServer = async () => {
+    const requiredEnv = ["MONGO_URI", "JWT_SECRET", "JWT_REFRESH_SECRET"];
+    const missingEnv = requiredEnv.filter((name) => !process.env[name]);
+    if (missingEnv.length) throw new Error(`Missing required environment variables: ${missingEnv.join(", ")}`);
+    if (isProduction && !allowedOrigins.length) throw new Error("Set ALLOWED_ORIGINS to trusted frontend origins in production");
+    if (isProduction && requiredEnv.slice(1).some((name) => process.env[name].length < 32)) {
+        throw new Error("JWT_SECRET and JWT_REFRESH_SECRET must each be at least 32 characters in production");
+    }
+    if (process.env.TRUST_PROXY_HOPS && !Number.isInteger(Number(process.env.TRUST_PROXY_HOPS))) {
+        throw new Error("TRUST_PROXY_HOPS must be an integer");
+    }
 
+    const port = Number(process.env.PORT || 3000);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be a valid TCP port");
+    await startDatabase();
 
+    const server = app.listen(port, "0.0.0.0", () => console.log(`API listening on port ${port}`));
+    server.requestTimeout = 120_000;
+    server.headersTimeout = 65_000;
+    server.keepAliveTimeout = 5_000;
+    server.on("error", async (error) => {
+        console.error("HTTP server error:", error);
+        await mongoose.disconnect();
+        process.exitCode = 1;
+    });
 
-const PORT = process.env.PORT || 3000;
+    let shuttingDown = false;
+    const shutdown = (signal) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        console.log(`${signal} received; shutting down`);
+        const forceExit = setTimeout(() => process.exit(1), 10_000);
+        forceExit.unref();
+        server.close(async (error) => {
+            try {
+                await mongoose.disconnect();
+                if (error) throw error;
+                clearTimeout(forceExit);
+            } catch (shutdownError) {
+                console.error("Server shutdown failed:", shutdownError);
+                process.exitCode = 1;
+            }
+        });
+    };
+    process.once("SIGINT", () => shutdown("SIGINT"));
+    process.once("SIGTERM", () => shutdown("SIGTERM"));
+    return server;
+};
 
-app.listen(PORT , ()=>{
-    console.log(`Server is running on port ${PORT}`);
-})
+if (require.main === module) {
+    startServer().catch((error) => {
+        console.error("API startup failed:", error.message);
+        process.exitCode = 1;
+    });
+}
+
+module.exports = app;
+module.exports.startServer = startServer;

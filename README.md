@@ -11,7 +11,15 @@ npm run dev
 
 The server defaults to port `3000`. Configure the MongoDB connection and token secrets in `.env` as expected by `src/config/DB.connection.js` and `src/utils/Tokens.js`.
 
-All routes use the `/api/v1` prefix. Send JSON requests with `Content-Type: application/json`. Protected endpoints accept the `accessToken` HttpOnly cookie or `Authorization: Bearer <access-token>`. Successful responses use `{ "statusCode", "message", "data", "success" }`; errors use `{ "statusCode", "message", "success", "error" }`.
+Required startup settings are `MONGO_URI`, `JWT_SECRET`, and `JWT_REFRESH_SECRET`. In production, also set `ALLOWED_ORIGINS` to a comma-separated list of trusted frontend origins, `NODE_ENV=production`, and `PORT`. Set `TRUST_PROXY_HOPS` only when deployed behind a known reverse proxy. The server validates configuration and connects to MongoDB before it starts listening.
+
+`GET /health` reports whether MongoDB is connected. Helmet applies standard HTTP security headers. Authentication requests are limited to 20 per IP per 15 minutes, and public lead submissions to 30 per IP per 15 minutes. The current limiter uses in-memory storage; multi-instance deployments should configure a shared store such as Redis.
+
+All API routes use the `/api/v1` prefix. Send JSON requests with `Content-Type: application/json`. Protected endpoints accept the `accessToken` HttpOnly cookie or `Authorization: Bearer <access-token>`. Successful responses use `{ "statusCode", "message", "data", "success" }`; errors use `{ "statusCode", "message", "success", "error" }`.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `GET` | `/health` | Liveness/readiness check; returns `503` while MongoDB is disconnected |
 
 ## Authentication routes
 
@@ -104,7 +112,8 @@ Every booking route requires authentication.
 | `POST` | `/api/v1/bookings` | Create a booking for a direct phone call |
 | `GET` | `/api/v1/bookings` | List bookings; optional filters below |
 | `GET` | `/api/v1/bookings/:id` | Booking detail with customer, service, category, employee, and lead |
-| `PATCH` | `/api/v1/bookings/:id` | Edit schedule, address, amounts, notes, status, or employee assignment |
+| `POST` | `/api/v1/bookings/:id/assign` | Assign or reassign an employee; appends to assignment history |
+| `PATCH` | `/api/v1/bookings/:id` | Edit schedule, address, amounts, notes, or status |
 | `DELETE` | `/api/v1/bookings/:id` | Delete a booking (currently hard delete) |
 
 ### Convert a confirmed lead
@@ -151,20 +160,30 @@ List filters: `status`, `customerId`, `from`, and `to`, for example:
 GET /api/v1/bookings?status=pending&from=2026-12-01&to=2026-12-31
 ```
 
-Update payload example:
+Assignment payload:
+
+```json
+{
+  "employeeId": "<employeeUserObjectId>",
+  "note": "Assigning the technician who handled the previous visit"
+}
+```
+
+Only an authenticated admin or manager can call this endpoint. It verifies that the selected user has role `employee`, sets `assignedTo`, changes the booking status to `assigned`, and appends an `assignments` history item with the acting user, action (`assigned` or `reassigned`), note, and timestamp. It rejects completed, closed, and cancelled bookings. Conditional updates prevent a concurrent assignment from silently replacing another one. The current user schema has no active/availability field, so assignment cannot yet enforce those design rules.
+
+Booking edit payload example:
 
 ```json
 {
   "scheduleAt": "2026-12-21T14:00:00+05:30",
-  "assignedTo": "<employeeUserObjectId>",
   "notes": "Technician should bring a ladder"
 }
 ```
 
-Allowed update fields: `scheduleAt`, `address`, `amount`, `paidamount`, `notes`, `status`, and `assignedTo`. An assigned user must have role `employee`; assignment automatically sets status to `assigned` unless a status is also supplied. Current allowed booking statuses are `pending`, `confirmed`, `assigned`, `accepted`, `inprogress`, `completed`, `cancelled`, and `closed`.
+Allowed edit fields: `scheduleAt`, `address`, `amount`, `paidamount`, `notes`, and `status`. Use the dedicated assignment endpoint to change the assigned employee. Current allowed booking statuses are `pending`, `confirmed`, `assigned`, `accepted`, `inprogress`, `completed`, `cancelled`, and `closed`.
 
 ## Current scope and design gaps
 
-Implemented API modules are auth (with the gap above), leads, and basic bookings. Customer, category, and service models support booking creation, but these modules do not yet have their own CRUD routes. The design document also calls for assignment history, employee acceptance/rejection, status transition rules, payments, complaints/warranty, soft deletion, activity logs, notifications, RBAC, and pagination. Those are planned and are not implied by the current booking endpoints.
+Implemented API modules are auth (with the gap above), leads, and basic bookings, including employee assignment history. Customer, category, and service models support booking creation, but these modules do not yet have their own CRUD routes. The design document also calls for employee acceptance/rejection, full status transition rules, payments, complaints/warranty, soft deletion, activity logs, notifications, RBAC, and pagination. Those are planned and are not implied by the current booking endpoints.
 
-Current booking assignment is a basic field update. It does not yet check employee availability or record an assignment history. Current DELETE endpoints permanently remove records, while the design requires soft delete. See [PROJECT_FLOW.md](PROJECT_FLOW.md) for the roadmap and workflow status.
+Booking assignment records the employee and reassignment history, but does not yet check employee availability. Current DELETE endpoints permanently remove records, while the design requires soft delete. See [PROJECT_FLOW.md](PROJECT_FLOW.md) for the roadmap and workflow status.

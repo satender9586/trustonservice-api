@@ -21,6 +21,8 @@ const populateBooking = (query) => query
     .populate("category", "categoryname")
     .populate("service", "servicename")
     .populate("assignedTo", "firstname lastname phone")
+    .populate("assignments.employee", "firstname lastname phone")
+    .populate("assignments.assignedBy", "firstname lastname")
     .populate("lead", "firstname lastname email phone status");
 
 // Confirmed leads appear in this endpoint until a booking is created for them.
@@ -201,9 +203,63 @@ const getBookingById = async (req, res) => {
     }
 };
 
+const assignBooking = async (req, res) => {
+    if (!["admin", "manager"].includes(req.user?.role)) {
+        return res.status(403).json(new ApiError(403, "Only admins or managers can assign bookings", []));
+    }
+    const { id } = req.params;
+    const { employeeId, note } = req.body ?? {};
+    if (!isValidId(id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
+    if (!isValidId(employeeId)) return res.status(400).json(new ApiError(400, "A valid employeeId is required", []));
+    if (note !== undefined && (typeof note !== "string" || note.trim().length > 500)) {
+        return res.status(400).json(new ApiError(400, "Assignment note must be 500 characters or fewer", []));
+    }
+    const unknownFields = Object.keys(req.body ?? {}).filter((field) => !["employeeId", "note"].includes(field));
+    if (unknownFields.length) return res.status(400).json(new ApiError(400, "Unsupported assignment fields", unknownFields));
+
+    try {
+        const [booking, employee] = await Promise.all([
+            Booking.findById(id).select("status assignedTo"),
+            User.findOne({ _id: employeeId, role: "employee" }).select("_id"),
+        ]);
+        if (!booking) return res.status(404).json(new ApiError(404, "Booking not found", []));
+        if (!employee) return res.status(404).json(new ApiError(404, "Employee not found", []));
+        if (!["pending", "assigned", "accepted"].includes(booking.status)) {
+            return res.status(409).json(new ApiError(409, "Only pending or active bookings can be assigned or reassigned", []));
+        }
+        if (String(booking.assignedTo) === String(employee._id)) {
+            return res.status(409).json(new ApiError(409, "This employee is already assigned to the booking", []));
+        }
+
+        const previousAssignee = booking.assignedTo ?? null;
+        const updated = await Booking.findOneAndUpdate(
+            { _id: id, status: booking.status, assignedTo: previousAssignee },
+            {
+                $set: { assignedTo: employee._id, status: "assigned" },
+                $push: {
+                    assignments: {
+                        employee: employee._id,
+                        assignedBy: req.user.id,
+                        action: previousAssignee ? "reassigned" : "assigned",
+                        note: typeof note === "string" ? note.trim() : undefined,
+                    },
+                },
+            },
+            { new: true, runValidators: true },
+        );
+        if (!updated) {
+            return res.status(409).json(new ApiError(409, "Booking assignment changed while this update was being saved. Reload and try again.", []));
+        }
+
+        return res.status(200).json(new ApiResponse(200, "Booking assigned successfully", await populateBooking(Booking.findById(updated._id))));
+    } catch (error) {
+        return sendError(res, error, "Failed to assign booking");
+    }
+};
+
 const updateBooking = async (req, res) => {
     if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
-    const allowed = ["scheduleAt", "address", "amount", "paidamount", "notes", "status", "assignedTo"];
+    const allowed = ["scheduleAt", "address", "amount", "paidamount", "notes", "status"];
     const body = req.body ?? {};
     const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
     if (unknown.length) return res.status(400).json(new ApiError(400, "Unsupported booking fields", unknown));
@@ -212,12 +268,6 @@ const updateBooking = async (req, res) => {
     if (updates.scheduleAt) {
         updates.scheduleAt = new Date(updates.scheduleAt);
         if (Number.isNaN(updates.scheduleAt.getTime())) return res.status(400).json(new ApiError(400, "Invalid scheduleAt date", []));
-    }
-    if (updates.assignedTo !== undefined && updates.assignedTo !== null) {
-        if (!isValidId(updates.assignedTo)) return res.status(400).json(new ApiError(400, "Invalid employee id", []));
-        const employee = await User.findOne({ _id: updates.assignedTo, role: "employee" });
-        if (!employee) return res.status(400).json(new ApiError(400, "Assigned user must be an employee", []));
-        if (!updates.status) updates.status = "assigned";
     }
     try {
         const booking = await Booking.findByIdAndUpdate(req.params.id, { $set: updates }, { new: true, runValidators: true });
@@ -243,4 +293,4 @@ const deleteBooking = async (req, res) => {
     }
 };
 
-module.exports = { getEligibleLeads, createBookingFromLead, createBooking, getBookings, getBookingById, updateBooking, deleteBooking };
+module.exports = { getEligibleLeads, createBookingFromLead, createBooking, getBookings, getBookingById, assignBooking, updateBooking, deleteBooking };

@@ -6,6 +6,7 @@ const {
     createBooking,
     getBookings,
     getBookingById,
+    assignBooking,
     updateBooking,
     deleteBooking,
 } = require("../controllers/booking.controller");
@@ -18,6 +19,7 @@ router.post("/from-lead/:leadId", createBookingFromLead);
 router.post("/", createBooking);
 router.get("/", getBookings);
 router.get("/:id", getBookingById);
+router.post("/:id/assign", assignBooking);
 router.patch("/:id", updateBooking);
 router.delete("/:id", deleteBooking);
 

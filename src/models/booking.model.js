@@ -1,5 +1,13 @@
 const mongoose = require("mongoose");
 
+const AssignmentSchema = new mongoose.Schema({
+    employee: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    action: { type: String, enum: ["assigned", "reassigned"], required: true },
+    note: { type: String, trim: true, maxlength: 500 },
+    assignedAt: { type: Date, default: Date.now },
+}, { _id: true });
+
 const BookingSchema = mongoose.Schema({
     booking: {
         type: String,
@@ -7,6 +15,7 @@ const BookingSchema = mongoose.Schema({
     },
     lead: { type: mongoose.Schema.Types.ObjectId, ref: "Lead", unique: true, sparse: true },
     assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    assignments: { type: [AssignmentSchema], default: [] },
     category :{
         type: mongoose.Schema.Types.ObjectId,
         ref: "Category",

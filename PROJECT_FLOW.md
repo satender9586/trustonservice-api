@@ -45,13 +45,13 @@ The canonical design uses lead states `new → follow_up → converted/lost`. Th
 
 `pending → assigned → accepted → in_progress → completed → payment_received → closed`
 
-Employee rejection returns an assigned booking to `pending` with the rejection reason retained in assignment history. Cancellation is available before completion and must record a reason. The current API has basic booking status and assignment updates but does not yet enforce this complete transition machine or retain assignment history.
+Employee rejection returns an assigned booking to `pending` with the rejection reason retained in assignment history. Cancellation is available before completion and must record a reason. The current API has a dedicated assign/reassign endpoint and stores assignment history, but does not yet enforce the complete transition machine, employee acceptance/rejection, availability checks, or cancellation reasons.
 
 ## Customers, employees, payments, and complaints
 
 - Customers are identified and reused by email or phone in the current conversion code. The design calls for phone as the canonical identity and supports multiple addresses and full booking/complaint history.
 - Direct-call booking creates or reuses a customer, then stores the booking reference in customer history.
-- Booking assignment currently sets `assignedTo` to a user whose role is `employee`. The design calls for assignment history, employee availability/active checks, acceptance/rejection, and employee-specific job access; these controls remain future work.
+- Booking assignment sets `assignedTo` to a user whose role is `employee` and appends an assignment history record. The design calls for employee availability/active checks, acceptance/rejection, and employee-specific job access; these controls remain future work.
 - Payments, employee job execution, complaint/warranty management, activity logs, notifications, and report routes are not yet implemented in this API.
 - The design specifies soft deletion. Current lead and booking DELETE endpoints are hard deletes and should be changed to soft delete before production use.
 
@@ -66,7 +66,7 @@ flowchart LR
   E --> F[(MongoDB)]
 ```
 
-MongoDB is the source of truth. Access and refresh tokens are sent as HttpOnly cookies by the auth controller; the middleware also accepts a Bearer access token. Booking routes and lead list/update/delete routes require authentication; public lead creation is available for the website enquiry form. Fine-grained role-based authorization is not implemented yet. The design requires RBAC for every protected route and no token/password fields in API responses; verify and harden auth responses before connecting production clients.
+MongoDB is the source of truth. The app validates environment settings, connects to MongoDB before listening, sets request/body limits, restricts credentialed CORS to configured origins, applies Helmet security headers and auth/lead rate limits, and handles health checks, 404s, request errors, and graceful shutdown. Access and refresh tokens are sent as HttpOnly cookies by the auth controller; the middleware also accepts a Bearer access token. Booking routes and lead list/update/delete routes require authentication; public lead creation is available for the website enquiry form. Fine-grained role-based authorization is not implemented yet. Multi-instance rate limiting needs a shared store, and the design requires RBAC for every protected route and no token/password fields in API responses; verify and harden auth responses before connecting production clients.
 
 ## Development phases
 
