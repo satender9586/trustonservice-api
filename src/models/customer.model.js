@@ -68,6 +68,7 @@ const CustomerSchema = mongoose.Schema({
             ref:"Booking",
         }
     ],
+    complaints: [{ type: mongoose.Schema.Types.ObjectId, ref: "Complaint" }],
     employeeFeedback: { type: [EmployeeFeedbackSchema], default: [] },
    
 

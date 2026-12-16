@@ -11,6 +11,7 @@ const authRoutes = require("./src/routes/auth.routes");
 const leadRoutes = require("./src/routes/lead.routes");
 const bookingRoutes = require("./src/routes/booking.routes");
 const employeeRoutes = require("./src/routes/employee.routes");
+const complaintRoutes = require("./src/routes/complient.routes");
 
 const app = express();
 let databaseConnection;
@@ -57,6 +58,7 @@ const createRateLimiter = (limit, message) => rateLimit({
 });
 const authRateLimit = createRateLimiter(20, "Too many authentication requests. Try again later.");
 const publicLeadRateLimit = createRateLimiter(30, "Too many lead submissions. Try again later.");
+const publicComplaintRateLimit = createRateLimiter(10, "Too many complaint submissions. Try again later.");
 
 app.get("/health", (_req, res) => {
     const connected = mongoose.connection.readyState === 1;
@@ -69,6 +71,8 @@ app.post("/api/v1/leads/create-lead", publicLeadRateLimit);
 app.use("/api/v1/leads", leadRoutes);
 app.use("/api/v1/bookings", bookingRoutes);
 app.use("/api/v1/employee", employeeRoutes);
+app.post("/api/v1/complaints/intake", publicComplaintRateLimit);
+app.use("/api/v1/complaints", complaintRoutes);
 
 app.use((_req, res) => sendApiError(res, 404, "Route not found"));
 app.use((error, _req, res, _next) => {

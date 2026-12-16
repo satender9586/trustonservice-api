@@ -64,7 +64,8 @@ const populateBooking = (query) => query
     .populate("statusHistory.changedBy", "firstname lastname role")
     .populate("additionalItems.addedBy", "firstname lastname role")
     .populate("priceFinalizedBy", "firstname lastname")
-    .populate("lead", "firstname lastname email phone status");
+    .populate("lead", "firstname lastname email phone status")
+    .populate("complaints", "complaintNumber subject status priority createdAt assignedTo");
 
 // Confirmed leads appear in this endpoint until a booking is created for them.
 const getEligibleLeads = async (_req, res) => {

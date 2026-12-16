@@ -13,7 +13,7 @@ The server defaults to port `3000`. Configure the MongoDB connection and token s
 
 Required startup settings are `MONGO_URI`, `JWT_SECRET`, and `JWT_REFRESH_SECRET`. In production, also set `ALLOWED_ORIGINS` to a comma-separated list of trusted frontend origins, `NODE_ENV=production`, and `PORT`. Set `TRUST_PROXY_HOPS` only when deployed behind a known reverse proxy. The server validates configuration and connects to MongoDB before it starts listening.
 
-`GET /health` reports whether MongoDB is connected. Helmet applies standard HTTP security headers. Authentication requests are limited to 20 per IP per 15 minutes, and public lead submissions to 30 per IP per 15 minutes. The current limiter uses in-memory storage; multi-instance deployments should configure a shared store such as Redis.
+`GET /health` reports whether MongoDB is connected. Helmet applies standard HTTP security headers. Authentication requests are limited to 20 per IP per 15 minutes, public lead submissions to 30, and public complaint submissions to 10. The current limiter uses in-memory storage; multi-instance deployments should configure a shared store such as Redis.
 
 All API routes use the `/api/v1` prefix. Send JSON requests with `Content-Type: application/json`. Protected endpoints accept the `accessToken` HttpOnly cookie or `Authorization: Bearer <access-token>`. Successful responses use `{ "statusCode", "message", "data", "success" }`; errors use `{ "statusCode", "message", "success", "error" }`.
 
@@ -269,6 +269,44 @@ Feedback payload (only after completion):
 
 This is an employee-authored rating/message about the customer, not a customer review. Rating must be an integer from 1 to 5; the message must contain 2–1000 characters. The API stores it on the booking and the customer's `employeeFeedback` history, and only permits one feedback entry per booking.
 
+## Complaint management
+
+Customers can report a problem after a service is completed using the booking number and phone number already registered on that booking. The API checks both values and accepts complaints only for completed bookings. The original booking stays completed as the record of the first visit; the complaint is a linked follow-up case, so its assignment, investigation, resolution, closure, and reopening do not erase the original service history.
+
+| Method | Route | Access | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/complaints/intake` | Public, rate limited | Customer reports an issue on a completed booking |
+| `POST` | `/api/v1/complaints` | Admin/manager | Record a complaint received by staff |
+| `GET` | `/api/v1/complaints` | Admin/manager | List/filter complaint cases |
+| `GET` | `/api/v1/complaints/:id` | Admin/manager | View complaint, customer, booking, assignment, and history |
+| `POST` | `/api/v1/complaints/:id/assign` | Admin/manager | Assign or reassign an employee |
+| `PATCH` | `/api/v1/complaints/:id/status` | Admin/manager | Start, escalate, or resolve a complaint |
+| `POST` | `/api/v1/complaints/:id/notes` | Admin/manager | Append an investigation note |
+| `POST` | `/api/v1/complaints/:id/close` | Admin/manager | Close a resolved case |
+| `POST` | `/api/v1/complaints/:id/reopen` | Admin/manager | Reopen a resolved or closed case with a reason |
+| `GET` | `/api/v1/employee/complaints` | Employee | List only complaints assigned to the employee |
+| `GET` | `/api/v1/employee/complaints/:id` | Employee | View an assigned complaint |
+| `PATCH` | `/api/v1/employee/complaints/:id/status` | Employee | Start work or resolve an assigned complaint |
+| `POST` | `/api/v1/employee/complaints/:id/notes` | Employee | Add a note to an assigned complaint |
+
+Customer intake payload:
+
+```json
+{
+  "bookingNumber": "BK-1765812600000-4832",
+  "phone": "9876543210",
+  "subject": "AC stopped cooling after the visit",
+  "description": "The unit stopped cooling again the next morning after the service.",
+  "type": "service_quality"
+}
+```
+
+The phone is matched to the booking's customer record. Supported types are `service_quality`, `damage`, `technician_behavior`, `billing`, `warranty`, and `other`. Priority defaults to `normal`; staff can set it to `low`, `normal`, `high`, or `urgent` when recording a complaint manually. Customer intake returns the complaint detail and number.
+
+Manual admin complaint payload replaces `bookingNumber` and `phone` with `bookingId` and may include `priority` and `source` (`admin` or `phone`). The referenced booking must already be completed. Complaint creation links the case to the booking and customer, so it appears in both records' complaint history.
+
+Complaint statuses are `open`, `in_progress`, `escalated`, `resolved`, `closed`, and `reopened`. Admins assign an employee with `{ "employeeId": "<employeeUserObjectId>", "note": "Original technician assigned for follow-up" }`. Employees only see cases currently assigned to them. Employee resolution uses `{ "status": "resolved", "message": "Replaced the failed connector and tested the unit." }`; the resolution message is required. Admins close resolved complaints and can reopen resolved or closed cases with `{ "reason": "The customer reports the same issue has returned." }`. Every status change and note is kept in the complaint history.
+
 ## Code organization
 
 - `src/controllers` handles HTTP concerns: request validation, authorization checks, status codes, and response formatting.
@@ -278,6 +316,6 @@ This is an employee-authored rating/message about the customer, not a customer r
 
 ## Current scope and design gaps
 
-Implemented API modules are auth, leads, bookings with confirmation, assignment/status history and itemized price finalization, and employee job acceptance/rejection/status/completion/feedback. Customer, category, and service models support booking creation and feedback history, but these modules do not yet have their own CRUD routes. The design document also calls for payment records, complaints/warranty workflows, soft deletion, activity logs, notifications, complete RBAC, and pagination. Those remain planned and are not implied by the current endpoints.
+Implemented API modules are auth, leads, bookings with confirmation, assignment/status history and itemized price finalization, employee job acceptance/rejection/status/completion/feedback, and complaints linked to completed bookings. Customer, category, and service models support booking creation and history, but these modules do not yet have their own CRUD routes. Remaining design gaps include payment records, warranty claim automation, soft deletion, activity logs, notifications, complete RBAC for other modules, and pagination.
 
 Booking assignment records the employee and reassignment history, and the employee routes restrict actions to the current assignee. Assignment does not yet check employee availability. Allowed deletes permanently remove records, while the design requires soft delete. Booking deletion is limited to unassigned pending/confirmed records, and linked leads cannot be deleted. See [PROJECT_FLOW.md](PROJECT_FLOW.md) for the roadmap and workflow status.
