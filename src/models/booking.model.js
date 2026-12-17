@@ -16,7 +16,7 @@ const AssignmentSchema = new mongoose.Schema(
     note: { type: String, trim: true, maxlength: 500 },
     response: {
       type: String,
-      enum: ["pending", "accepted", "rejected", "reassigned"],
+      enum: ["pending", "accepted", "rejected", "reassigned", "cancelled"],
       default: "pending",
     },
     responseReason: { type: String, trim: true, maxlength: 500 },
@@ -186,6 +186,9 @@ const BookingSchema = mongoose.Schema(
     customerFeedback: { type: EmployeeFeedbackSchema, default: null },
     warranty: Date,
     notes: { type: String, trim: true, maxlength: 2000 },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true },
 );
@@ -210,6 +213,8 @@ BookingSchema.pre("validate", function setBookingNumber() {
     );
 });
 
-BookingSchema.index({ status: 1, scheduleAt: 1 });
+BookingSchema.index({ isDeleted: 1, status: 1, scheduleAt: 1 });
+BookingSchema.pre(/^find/, function excludeDeleted() { if (!this.getOptions().includeDeleted && this.getQuery().isDeleted === undefined) this.where({ isDeleted: { $ne: true } }); });
+BookingSchema.pre("aggregate", function excludeDeletedFromAggregate() { if (!this.options.includeDeleted) this.pipeline().unshift({ $match: { isDeleted: { $ne: true } } }); });
 
 module.exports = mongoose.model("Booking", BookingSchema);

@@ -8,7 +8,7 @@ The product scope and target business rules follow `Home_Service_System_Design.p
 
 This checkout is the Node.js, Express, and Mongoose API project. It connects to MongoDB and contains authentication, category/service catalog management, lead management, confirmed-lead-to-booking conversion, direct-call booking creation, employee account/profile/schedule/attendance and booking workflows, customer review moderation, and complaint follow-up cases linked to completed bookings. Booking, private lead, employee administration, review moderation, catalog writes, and admin complaint routes enforce authenticated role access.
 
-The attached design document is the long-term product reference: admin and employee panels, customer history, lead follow-up/conversion, booking assignment and execution, payments, complaints/warranty, activity logging, and role-based access. Employee booking execution, payment records, and the customer-review moderation lifecycle are implemented. Warranty automation, audit logging, and some administration modules remain planned. Current route behavior and request bodies are documented in [README.md](README.md).
+The attached design document is the long-term product reference: admin and employee panels, customer history, lead follow-up/conversion, booking assignment and execution, payments, complaints/warranty, activity logging, and role-based access. Employee booking execution, payment records, and the customer-review moderation lifecycle are implemented. Warranty automation, notifications, and some administration modules remain planned. Current route behavior and request bodies are documented in [README.md](README.md).
 
 ## End-to-end business flow
 
@@ -56,7 +56,7 @@ The canonical design uses lead states `new → follow_up → converted/lost`. Th
 
 `pending → confirmed → assigned → accepted → on_the_way → inprogress → completed`
 
-Employee rejection returns an assigned booking to `confirmed` with the reason retained in assignment history. Employees can record before/after proof URLs, complete with notes after final price approval, and collect cash/UPI payments after completion. Payment records update `paidamount` and `paymentStatus` (`unpaid`, `partial`, `paid`); payment does not currently add a `payment_received` booking status or close the booking. After inspection, the employee or admin can add customer-approved price items; the API calculates line totals and requires price finalization before completion. Assignment checks active employment/account, configured skills/areas, availability, weekly schedule, blocked dates, service duration, and overlapping work. An admin booking close/cancel endpoint remains outstanding.
+Employee rejection returns an assigned booking to `confirmed` with the reason retained in assignment history. Employees can record before/after proof URLs, complete with notes after final price approval, and collect cash/UPI payments after completion. Payment records update `paidamount` and `paymentStatus` (`unpaid`, `partial`, `paid`); payment does not currently add a `payment_received` booking status or close the booking. After inspection, the employee or admin can add customer-approved price items; the API calculates line totals and requires price finalization before completion. Assignment checks active employment/account, configured skills/areas, availability, weekly schedule, blocked dates, service duration, and overlapping work. Admins/managers can cancel pending, confirmed, or unaccepted assigned bookings using a required reason if no payment is recorded. They can close a completed booking using a required reason only after price finalization and full payment; payment records must reconcile with the booking paid amount. Cancellation is blocked when payment exists because refunds are not supported.
 
 ## Customers, employees, payments, and complaints
 
@@ -64,10 +64,10 @@ Employee rejection returns an assigned booking to `confirmed` with the reason re
 - Direct-call booking creates or reuses a customer and links the booking to the profile. Staff can use an existing saved address; bookings retain both the selected address ID and a text snapshot so later edits do not change service history.
 - Public catalog reads show active categories/services. Admin/manager routes create, edit, activate/deactivate, list inactive entries, and soft-archive categories and services; services must belong to an active category when created or activated.
 - Admins/managers can create employee accounts and profiles; temporary passwords are hashed and employees must change them before using protected routes. Profiles hold service skills, service areas, employment status, availability, credentials, contact/emergency details, weekly schedule, blocked dates, and attendance. Employees can update limited personal details and availability, view home/job/work/complaint/review/attendance history, check in/out, accept/reject assignments, progress jobs, attach proof photo URLs, and collect payments. Admins can view work/rejection history and attendance or deactivate/suspend employees; deactivation is blocked while assigned work or attendance is active.
-- Booking routes are restricted to authenticated admins/managers; employee routes limit job views and actions to the authenticated employee's current assignments. Booking and employment status history is retained. Employees must provide a reason to reject; rejection returns the booking to `confirmed` for reassignment. Assignment counters and busy/available state follow acceptance, rejection, and completion. Employees can add inspection-based price items with customer approval and save completed-job feedback on both booking and customer. Image file upload itself is external; API stores secure asset URLs.
+- Booking routes are restricted to authenticated admins/managers; employee routes limit job views and actions to the authenticated employee's current assignments. Booking and employment status history is retained. Employees must provide a reason to reject; rejection returns the booking to `confirmed` for reassignment. Assignment counters and busy/available state follow acceptance, rejection, and completion. Employees can add inspection-based price items with customer approval and save completed-job feedback on both booking and customer. Employees upload image/PDF bytes directly to the API service; files are saved under `UPLOAD_DIR`, with random names, MIME signature checks, size limits, and authenticated read URLs. Configure persistent service storage before deployment.
 - Customer reviews can be submitted by a signed-in customer or with a completed booking number and registered phone. Public customers can check review status and edit pending/rejected submissions using the same booking/phone pair. A unique review per booking enters moderation; only approved reviews are public and included in employee rating metrics. Admins can respond, and customer edits and moderation actions are recorded in review history.
-- Complaint intake, assignment, employee notes/resolution, admin closure/reopening, and booking/customer links are implemented. Payment collection records are implemented; payment refunds, admin booking closure/cancellation, warranty automation, activity logs, notifications, and report routes are not implemented in this API.
-- The design specifies soft deletion. Lead deletion is blocked after conversion, and booking deletion is restricted to unassigned pending/confirmed records, but allowed deletes are still hard deletes and should become soft deletes before production use.
+- Complaint intake, assignment, employee notes/resolution, admin closure/reopening, and booking/customer links are implemented. Payment collection records, a basic operations overview, and audit event capture/read routes are implemented; refunds, warranty automation, notifications, detailed report modules, and activity log business context are not implemented in this API.
+- Lead and booking deletion are archival with restricted restore operations. Customer address removal is also archival; hard deletes are limited to compensating cleanup after failed record creation/payment writes.
 
 ## Current API and persistence
 
@@ -81,7 +81,7 @@ flowchart LR
   F --> G[(MongoDB)]
 ```
 
-MongoDB is the source of truth. The app validates environment settings, connects to MongoDB before listening, sets request/body limits, restricts credentialed CORS to configured origins, applies Helmet security headers and auth/lead rate limits, and handles health checks, 404s, request errors, and graceful shutdown. Access and refresh tokens are sent as HttpOnly cookies by the auth controller; the middleware also accepts a Bearer access token. Booking routes and private lead routes require admin/manager roles; public lead creation is available for the website enquiry form. Employee job routes require the employee role and scope records to the current assignee. Authentication and booking workflows are in services; controllers use the shared `utils/responseHandler.js`. Public registration creates customer accounts only and auth responses omit passwords. Role authorization still needs a systematic pass on other protected modules. Multi-instance rate limiting needs a shared store.
+MongoDB is the source of truth. The app validates environment settings, connects to MongoDB before listening, sets request/body limits, restricts credentialed CORS to configured origins, applies Helmet security headers and auth/lead rate limits, and handles health checks, 404s, request errors, and graceful shutdown. Access and refresh tokens are sent as HttpOnly cookies by the auth controller; the middleware also accepts a Bearer access token. Booking routes and private lead routes require admin/manager roles; public lead creation is available for the website enquiry form. Employee job routes require the employee role and scope records to the current assignee. Authentication and booking workflows are in services; controllers use the shared `utils/responseHandler.js`. Public registration creates customer accounts only and auth responses omit passwords. Protected route role gates were reviewed and employee job routes enforce the employee role at routing. Multi-instance rate limiting still needs a shared store.
 
 ## Development phases
 
@@ -90,8 +90,8 @@ Roadmap follows the attached design and is not a claim that these features exist
 | Phase | Scope | State |
 | --- | --- | --- |
 | MVP foundation | Auth, role checks, users/employees, categories/services, customers, leads and follow-ups | Partial: auth, catalog CRUD, customer CRUD/address/history, and lead routes exist; systematic role coverage remains |
-| MVP operations | Lead conversion, bookings, assignment history, employee acceptance/rejection, job updates, inspection pricing, completion, payments, dashboard, activity log writes | Partial: lead conversion, booking CRUD, full employee execution/payment recording, and itemized pricing exist; admin close/cancel and audit writes are pending |
-| Phase 2 | Complaints/warranty, calendar, reports, activity log viewer, notifications, reminders, earnings and invoices | Partial: complaint follow-up cases are implemented; warranty automation and the other modules are planned |
+| MVP operations | Lead conversion, bookings, assignment history, employee acceptance/rejection, job updates, inspection pricing, completion, payments, dashboard, activity log writes | Partial: lead conversion, booking CRUD, full employee execution/payment recording, itemized pricing, reasoned admin close/cancel, basic overview reporting, and audit capture exist; transactions and broad API integration tests remain pending |
+| Phase 2 | Complaints/warranty, calendar, reports, activity log viewer, notifications, reminders, earnings and invoices | Partial: complaint follow-up cases and a basic overview endpoint are implemented; warranty automation, detailed reporting, notifications, and calendar/reminders remain planned |
 | Phase 3 | Online payments, WhatsApp, customer login, multi-branch and mobile apps | Planned |
 
 ## Development checks
@@ -106,11 +106,11 @@ The API package currently provides `npm start` and `npm run dev`. The configured
 ## Next steps
 
 - [x] Fix auth model/controller integration, restrict public registration to customer accounts, and redact passwords.
-- [ ] Add a systematic role-based access check to every protected route.
+- [x] Review protected route roles and enforce employee role on employee job endpoints.
 - [x] Implement service/category CRUD, active state, filtering, and soft archive.
 - [x] Implement customer CRUD, contact deduplication, address book/default handling, archive/restore, and linked history.
-- [ ] Add lead follow-up records, lost reason, search/filter/pagination, and safe conversion behavior.
-- [ ] Add admin cancellation/closure endpoints with reasons and full-payment validation.
+- [x] Add lead follow-up records, lost reason, search/filter/pagination, and safe conversion behavior.
+- [x] Add admin cancellation/closure endpoints with reasons and full-payment validation (refunds remain unsupported).
 - [x] Add employee job routes for assigned work, accept/reject, status progression, completion notes, proof photo metadata, payment collection, and customer feedback.
 - [x] Add employee/admin-approved additional price items, running totals, and price finalization before job completion.
 - [x] Add employee availability checks, available-employee lookup, and employee profile/skills routes.
@@ -118,7 +118,12 @@ The API package currently provides `npm start` and `npm run dev`. The configured
 - [x] Add employee payment records and booking paid-balance state; receipt handling is limited to cash/UPI collection.
 - [x] Add customer complaint intake, admin assignment/closure/reopening, employee resolution, and booking/customer history links.
 - [ ] Add warranty eligibility rules and automated warranty claim handling.
-- [ ] Replace hard deletes with soft deletion and add audit logging.
+- [x] Archive lead/booking deletes with restore routes and add authenticated mutation audit events.
+- [x] Add direct-to-service uploads with MIME signature checks and authenticated file reads.
+- [x] Add admin/manager operations overview and initial request-schema middleware/tests.
+- [ ] Add transactions for multi-document writes when deployed on a MongoDB replica set/sharded cluster; expand API integration and workflow tests.
+- [ ] Add warranty automation, notifications, calendar/reminders, detailed analytics, invoices/earnings, file retention, and shared rate-limit storage.
 - [x] Add shared success/error response helpers and use services for auth, pricing, and employee booking workflows.
-- [ ] Add request validation schemas, indexes, transactions where supported, and API tests from the design checklist.
+- [ ] Extend shared request schemas across all controllers; add remaining query indexes after reviewing production query plans.
+- [ ] Add transactions for multi-document mutations on replica set/sharded MongoDB and broaden API integration tests.
 - [ ] Keep [README.md](README.md) and this project flow in sync whenever an API contract or workflow changes.

@@ -47,19 +47,43 @@ const createLead = async (req, res) => {
     }
 };
 
-// Return leads newest first. An empty collection is a valid empty result.
-const getAllLeads = async (_req, res) => {
-    try {
-        const leads = await Lead.find()
-            .populate("category", "categoryname")
-            .populate("services", "servicename")
-            .populate("booking", "booking status scheduleAt assignedTo")
-            .populate("statushistory.changedby", "firstname lastname role")
-            .sort({ createdAt: -1 });
-        return sendApiResponse(res, 200, "Leads retrieved successfully", leads);
-    } catch (error) {
-        return sendLeadError(res, error, "Failed to retrieve leads");
+// Return a filterable, paginated lead queue.
+const getAllLeads = async (req, res) => {
+    const page = Number(req.query.page ?? 1);
+    const limit = Number(req.query.limit ?? 20);
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) return res.status(400).json(new ApiError(400, "page must be positive and limit must be 1–100", []));
+    const filter = {};
+    if (req.query.status) {
+        if (!validStatuses.has(req.query.status)) return res.status(400).json(new ApiError(400, "Invalid lead status", [...validStatuses]));
+        filter.status = req.query.status;
     }
+    if (req.query.category) {
+        if (!mongoose.isObjectIdOrHexString(req.query.category)) return res.status(400).json(new ApiError(400, "Invalid category id", []));
+        filter.category = req.query.category;
+    }
+    if (req.query.service) {
+        if (!mongoose.isObjectIdOrHexString(req.query.service)) return res.status(400).json(new ApiError(400, "Invalid service id", []));
+        filter.services = req.query.service;
+    }
+    if (req.query.from || req.query.to) {
+        filter.createdAt = {};
+        if (req.query.from) { const date = new Date(req.query.from); if (Number.isNaN(date.getTime())) return res.status(400).json(new ApiError(400, "Invalid from date", [])); filter.createdAt.$gte = date; }
+        if (req.query.to) { const date = new Date(req.query.to); if (Number.isNaN(date.getTime())) return res.status(400).json(new ApiError(400, "Invalid to date", [])); date.setUTCHours(23,59,59,999); filter.createdAt.$lte = date; }
+        if (filter.createdAt.$gte && filter.createdAt.$lte && filter.createdAt.$gte > filter.createdAt.$lte) return res.status(400).json(new ApiError(400, "from must be before to", []));
+    }
+    if (req.query.search !== undefined) {
+        const search = String(req.query.search).trim().slice(0, 100);
+        if (!search) return res.status(400).json(new ApiError(400, "search must not be empty", []));
+        const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        filter.$or = ["firstname", "lastname", "email", "phone"].map((field) => ({ [field]: new RegExp(escaped, "i") }));
+    }
+    try {
+        const [items, total] = await Promise.all([
+            Lead.find(filter).populate("category", "categoryname").populate("services", "servicename").populate("booking", "booking status scheduleAt assignedTo").populate("statushistory.changedby", "firstname lastname role").populate("followUps.createdBy", "firstname lastname").sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+            Lead.countDocuments(filter),
+        ]);
+        return sendApiResponse(res, 200, "Leads retrieved successfully", { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+    } catch (error) { return sendLeadError(res, error, "Failed to retrieve leads"); }
 };
 
 // Partially update a lead. Only explicitly supported fields can be changed.
@@ -138,7 +162,7 @@ const updateLeadStatus = async (req, res) => {
 
     const status = typeof req.body?.status === "string" ? req.body.status.trim().toLowerCase() : "";
     const note = typeof req.body?.note === "string" ? req.body.note.trim() : "";
-    const unknownFields = Object.keys(req.body ?? {}).filter((field) => !["status", "note"].includes(field));
+    const unknownFields = Object.keys(req.body ?? {}).filter((field) => !["status", "note", "lostReason"].includes(field));
 
     if (unknownFields.length) {
         return res.status(400).json(new ApiError(400, "Unsupported status update fields", unknownFields));
@@ -146,9 +170,10 @@ const updateLeadStatus = async (req, res) => {
     if (!validStatuses.has(status)) {
         return res.status(400).json(new ApiError(400, "Invalid lead status", [...validStatuses]));
     }
-    if (!note || note.length > 500) {
-        return res.status(400).json(new ApiError(400, "A note between 1 and 500 characters is required", []));
-    }
+    if (!note || note.length > 500) return res.status(400).json(new ApiError(400, "A note between 1 and 500 characters is required", []));
+    const lostReason = typeof req.body?.lostReason === "string" ? req.body.lostReason.trim() : "";
+    if (status === "lost" && (lostReason.length < 3 || lostReason.length > 1000)) return res.status(400).json(new ApiError(400, "lostReason must contain 3–1000 characters when status is lost", []));
+    if (status !== "lost" && req.body?.lostReason !== undefined) return res.status(400).json(new ApiError(400, "lostReason is only accepted when status is lost", []));
 
     try {
         const currentLead = await Lead.findById(id).select("status booking category services");
@@ -169,7 +194,7 @@ const updateLeadStatus = async (req, res) => {
         const updatedLead = await Lead.findOneAndUpdate(
             { _id: id, status: currentLead.status, booking: null },
             {
-                $set: { status },
+                $set: { status, ...(status === "lost" ? { lostReason } : {}) },
                 $push: {
                     statushistory: {
                         status,
@@ -190,6 +215,31 @@ const updateLeadStatus = async (req, res) => {
     }
 };
 
+
+const addLeadFollowUp = async (req, res) => {
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json(new ApiError(400, "Invalid lead id", []));
+    const body = req.body ?? {};
+    const unknown = Object.keys(body).filter((field) => !["note", "nextFollowUpAt"].includes(field));
+    if (unknown.length) return res.status(400).json(new ApiError(400, "Unsupported follow-up fields", unknown));
+    const note = typeof body.note === "string" ? body.note.trim() : "";
+    if (note.length < 2 || note.length > 1000) return res.status(400).json(new ApiError(400, "Follow-up note must contain 2–1000 characters", []));
+    let nextFollowUpAt = null;
+    if (body.nextFollowUpAt !== undefined && body.nextFollowUpAt !== null && body.nextFollowUpAt !== "") {
+        nextFollowUpAt = new Date(body.nextFollowUpAt);
+        if (Number.isNaN(nextFollowUpAt.getTime())) return res.status(400).json(new ApiError(400, "nextFollowUpAt must be a valid date", []));
+    }
+    try {
+        const lead = await Lead.findOneAndUpdate({ _id: id, booking: null }, { $push: { followUps: { note, nextFollowUpAt, createdBy: req.user.id } } }, { new: true, runValidators: true }).populate("followUps.createdBy", "firstname lastname");
+        if (!lead) {
+            const existing = await Lead.findById(id).select("booking");
+            if (!existing) return res.status(404).json(new ApiError(404, "Lead not found", []));
+            return res.status(409).json(new ApiError(409, "Converted leads are locked; add follow-up notes to the linked booking", []));
+        }
+        return sendApiResponse(res, 201, "Lead follow-up added", lead);
+    } catch (error) { return sendLeadError(res, error, "Failed to add lead follow-up"); }
+};
+
 const deleteLead = async (req, res) => {
     const { id } = req.params;
     if (!mongoose.isObjectIdOrHexString(id)) {
@@ -200,14 +250,25 @@ const deleteLead = async (req, res) => {
         const existingLead = await Lead.findById(id).select("booking");
         if (!existingLead) return res.status(404).json(new ApiError(404, "Lead not found", []));
         if (existingLead.booking) return res.status(409).json(new ApiError(409, "A lead linked to a booking cannot be deleted", []));
-        const deletedLead = await Lead.findOneAndDelete({ _id: id, booking: null });
+        const deletedLead = await Lead.findOneAndUpdate({ _id: id, booking: null }, { $set: { isDeleted: true, deletedAt: new Date(), deletedBy: req.user.id } }, { new: true, runValidators: true });
         if (!deletedLead) {
             return res.status(409).json(new ApiError(409, "Lead changed while being deleted. Reload and retry.", []));
         }
-        return sendApiResponse(res, 200, "Lead deleted successfully", { id: deletedLead._id });
+        return sendApiResponse(res, 200, "Lead archived successfully", { id: deletedLead._id, isDeleted: true, deletedAt: deletedLead.deletedAt });
     } catch (error) {
         return sendLeadError(res, error, "Failed to delete lead");
     }
 };
 
-module.exports = { createLead, getAllLeads, updateLead, updateLeadStatus, deleteLead };
+
+const restoreLead = async (req, res) => {
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json(new ApiError(400, "Invalid lead id", []));
+    try {
+        const lead = await Lead.findOneAndUpdate({ _id: id, isDeleted: true, booking: null }, { $set: { isDeleted: false, deletedAt: null, deletedBy: null } }, { new: true, runValidators: true });
+        if (!lead) return res.status(404).json(new ApiError(404, "Archived lead not found or linked booking prevents restore", []));
+        return sendApiResponse(res, 200, "Lead restored", lead);
+    } catch (error) { return sendLeadError(res, error, "Failed to restore lead"); }
+};
+
+module.exports = { createLead, getAllLeads, updateLead, updateLeadStatus, addLeadFollowUp, deleteLead, restoreLead };

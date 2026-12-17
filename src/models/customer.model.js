@@ -19,6 +19,9 @@ const AddressSchema = new mongoose.Schema({
         longitude: { type: Number, min: -180, max: 180 },
     },
     isDefault: { type: Boolean, default: false },
+    isDeleted: { type: Boolean, default: false },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
 }, { timestamps: true });
 
 const EmployeeFeedbackSchema = new mongoose.Schema({

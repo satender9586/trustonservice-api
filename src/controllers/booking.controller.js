@@ -9,7 +9,7 @@ const User = require("../models/user.model");
 const ApiError = require("../utils/ApiError");
 const { handleApiError: sendError, sendApiResponse } = require("../utils/responseHandler");
 const { addAdditionalItem, finalizeBookingPrice } = require("../services/booking-pricing.service");
-const { confirmBooking: confirmBookingWorkflow } = require("../services/booking-management.service");
+const { confirmBooking: confirmBookingWorkflow, cancelBooking: cancelBookingWorkflow, closeBooking: closeBookingWorkflow } = require("../services/booking-management.service");
 const { assertEmployeeAvailableForBooking } = require("../services/employee.service");
 const { recordEmployeeStat } = require("../services/employee-stats.service");
 
@@ -26,6 +26,33 @@ const confirmBooking = async (req, res) => {
         return sendApiResponse(res, 200, "Booking confirmed successfully", await populateBooking(Booking.findById(booking._id)));
     } catch (error) {
         return sendError(res, error, "Failed to confirm booking");
+    }
+};
+
+
+const cancelBooking = async (req, res) => {
+    if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
+    const body = req.body ?? {};
+    if (Object.keys(body).some((key) => key !== "reason")) return res.status(400).json(new ApiError(400, "Only reason is accepted", []));
+    if (typeof body.reason !== "string" || body.reason.trim().length < 5 || body.reason.trim().length > 500) return res.status(400).json(new ApiError(400, "Cancellation reason must contain 5–500 characters", []));
+    try {
+        const booking = await cancelBookingWorkflow(req.params.id, req.user.id, body.reason);
+        return sendApiResponse(res, 200, "Booking cancelled successfully", await populateBooking(Booking.findById(booking._id)));
+    } catch (error) {
+        return sendError(res, error, "Failed to cancel booking");
+    }
+};
+
+const closeBooking = async (req, res) => {
+    if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
+    const body = req.body ?? {};
+    if (Object.keys(body).some((key) => key !== "reason")) return res.status(400).json(new ApiError(400, "Only reason is accepted", []));
+    if (typeof body.reason !== "string" || body.reason.trim().length < 5 || body.reason.trim().length > 500) return res.status(400).json(new ApiError(400, "Closure reason must contain 5–500 characters", []));
+    try {
+        const booking = await closeBookingWorkflow(req.params.id, req.user.id, body.reason);
+        return sendApiResponse(res, 200, "Booking closed successfully", await populateBooking(Booking.findById(booking._id)));
+    } catch (error) {
+        return sendError(res, error, "Failed to close booking");
     }
 };
 
@@ -380,11 +407,11 @@ const updateBooking = async (req, res) => {
 const deleteBooking = async (req, res) => {
     if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
     try {
-        const booking = await Booking.findOneAndDelete({
+        const booking = await Booking.findOneAndUpdate({
             _id: req.params.id,
             status: { $in: ["pending", "confirmed"] },
             assignedTo: null,
-        });
+        }, { $set: { isDeleted: true, deletedAt: new Date(), deletedBy: req.user.id } }, { new: true, runValidators: true });
         if (!booking) {
             const existing = await Booking.findById(req.params.id).select("status assignedTo");
             if (!existing) return res.status(404).json(new ApiError(404, "Booking not found", []));
@@ -394,10 +421,21 @@ const deleteBooking = async (req, res) => {
             Customer.updateOne({ _id: booking.customer }, { $pull: { allbookings: booking._id } }),
             booking.lead ? Lead.updateOne({ _id: booking.lead, booking: booking._id }, { $set: { booking: null } }) : Promise.resolve(),
         ]);
-        return sendApiResponse(res, 200, "Booking deleted successfully", { id: booking._id });
+        return sendApiResponse(res, 200, "Booking archived successfully", { id: booking._id, isDeleted: true, deletedAt: booking.deletedAt });
     } catch (error) {
         return sendError(res, error, "Failed to delete booking");
     }
 };
 
-module.exports = { getEligibleLeads, createBookingFromLead, createBooking, confirmBooking, getBookings, getBookingById, assignBooking, addBookingAdditionalItem, finalizeAdminBookingPrice, updateBooking, deleteBooking };
+
+const restoreBooking = async (req, res) => {
+    if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
+    if (Object.keys(req.body ?? {}).length) return res.status(400).json(new ApiError(400, "Booking restore does not accept a payload", []));
+    try {
+        const booking = await Booking.findOneAndUpdate({ _id: req.params.id, isDeleted: true, status: { $in: ["pending", "confirmed"] }, assignedTo: null }, { $set: { isDeleted: false, deletedAt: null, deletedBy: null } }, { new: true, runValidators: true });
+        if (!booking) return res.status(404).json(new ApiError(404, "Archived, unassigned pending or confirmed booking not found", []));
+        return sendApiResponse(res, 200, "Booking restored", await populateBooking(Booking.findById(booking._id)));
+    } catch (error) { return sendError(res, error, "Failed to restore booking"); }
+};
+
+module.exports = { getEligibleLeads, createBookingFromLead, createBooking, confirmBooking, cancelBooking, closeBooking, getBookings, getBookingById, assignBooking, addBookingAdditionalItem, finalizeAdminBookingPrice, updateBooking, deleteBooking, restoreBooking };

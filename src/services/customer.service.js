@@ -320,10 +320,10 @@ const addressIdentity = (address) => [address.line, address.line2, address.area,
     .join("|");
 const addCustomerAddress = async (id, input, actorId) => {
     const customer = await getActiveCustomerDoc(id);
-    if (customer.address.length >= 20) throw new ApiError(409, "A customer can have at most 20 saved addresses");
-    if (customer.address.some((address) => addressIdentity(address) === addressIdentity(input))) throw new ApiError(409, "This address is already saved for the customer");
-    if (input.isDefault) customer.address.forEach((address) => { address.isDefault = false; });
-    customer.address.push({ ...input, isDefault: input.isDefault ?? customer.address.length === 0 });
+    if (customer.address.filter((address) => !address.isDeleted).length >= 20) throw new ApiError(409, "A customer can have at most 20 saved addresses");
+    if (customer.address.some((address) => !address.isDeleted && addressIdentity(address) === addressIdentity(input))) throw new ApiError(409, "This address is already saved for the customer");
+    if (input.isDefault) customer.address.forEach((address) => { if (!address.isDeleted) address.isDefault = false; });
+    customer.address.push({ ...input, isDefault: input.isDefault ?? customer.address.every((address) => address.isDeleted || !address.isDefault) });
     customer.updatedBy = actorId;
     await customer.save();
     return customer.address.at(-1);
@@ -331,10 +331,10 @@ const addCustomerAddress = async (id, input, actorId) => {
 const updateCustomerAddress = async (id, addressId, input, actorId) => {
     const customer = await getActiveCustomerDoc(id);
     const address = customer.address.id(addressId);
-    if (!address) throw new ApiError(404, "Customer address not found");
-    if (input.isDefault === true) customer.address.forEach((item) => { item.isDefault = false; });
+    if (!address || address.isDeleted) throw new ApiError(404, "Customer address not found");
+    if (input.isDefault === true) customer.address.forEach((item) => { if (!item.isDeleted) item.isDefault = false; });
     for (const field of addressFields) if (input[field] !== undefined) address[field] = input[field];
-    if (customer.address.some((item) => !item._id.equals(address._id) && addressIdentity(item) === addressIdentity(address))) throw new ApiError(409, "This address is already saved for the customer");
+    if (customer.address.some((item) => !item.isDeleted && !item._id.equals(address._id) && addressIdentity(item) === addressIdentity(address))) throw new ApiError(409, "This address is already saved for the customer");
     customer.updatedBy = actorId;
     await customer.save();
     return address;
@@ -343,19 +343,23 @@ const setDefaultCustomerAddress = async (id, addressId, actorId) => updateCustom
 const deleteCustomerAddress = async (id, addressId, actorId) => {
     const customer = await getActiveCustomerDoc(id);
     const address = customer.address.id(addressId);
-    if (!address) throw new ApiError(404, "Customer address not found");
+    if (!address || address.isDeleted) throw new ApiError(404, "Customer address not found");
     const wasDefault = address.isDefault;
-    address.deleteOne();
-    if (wasDefault && customer.address.length) customer.address[0].isDefault = true;
+    address.isDeleted = true;
+    address.deletedAt = new Date();
+    address.deletedBy = actorId;
+    address.isDefault = false;
+    const activeAddresses = customer.address.filter((item) => !item.isDeleted);
+    if (wasDefault && activeAddresses.length) activeAddresses[0].isDefault = true;
     customer.updatedBy = actorId;
     await customer.save();
-    return { addressId, removed: true, defaultAddressId: customer.address.find((item) => item.isDefault)?._id ?? null };
+    return { addressId, removed: true, defaultAddressId: activeAddresses.find((item) => item.isDefault)?._id ?? null };
 };
 
 const getCustomerAddress = async (customerId, addressId) => {
     const customer = await getActiveCustomerDoc(customerId);
     const address = customer.address.id(addressId);
-    if (!address) throw new ApiError(404, "Customer address not found");
+    if (!address || address.isDeleted) throw new ApiError(404, "Customer address not found");
     return address;
 };
 

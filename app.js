@@ -16,6 +16,12 @@ const employeeManagementRoutes = require("./src/routes/employee-management.route
 const reviewRoutes = require("./src/routes/review.routes");
 const catalogRoutes = require("./src/routes/catalog.routes");
 const customerRoutes = require("./src/routes/customer.routes");
+const uploadRoutes = require("./src/routes/upload.routes");
+const reportRoutes = require("./src/routes/report.routes");
+const auditRoutes = require("./src/routes/audit.routes");
+const authMiddleware = require("./src/middlewares/auth.middleware");
+const authorizeRoles = require("./src/middlewares/authorizeRoles.middleware");
+const { uploadDir } = require("./src/controllers/upload.controller");
 
 const app = express();
 let databaseConnection;
@@ -72,6 +78,10 @@ app.get("/health", (_req, res) => {
 
 // Routes
 app.use("/api/v1/auth", authRateLimit, authRoutes);
+app.use("/api/v1/uploads", uploadRoutes);
+app.use("/uploads", authMiddleware, authorizeRoles("admin", "manager", "employee"), express.static(uploadDir, { dotfiles: "deny", index: false, fallthrough: false, maxAge: "1d", setHeaders(res, filePath) { res.setHeader("X-Content-Type-Options", "nosniff"); if (filePath.endsWith(".pdf")) res.setHeader("Content-Disposition", "attachment"); } }));
+app.use("/api/v1/reports", reportRoutes);
+app.use("/api/v1/audit-events", auditRoutes);
 app.post("/api/v1/leads/create-lead", publicLeadRateLimit);
 app.use("/api/v1/leads", leadRoutes);
 app.use("/api/v1/bookings", bookingRoutes);

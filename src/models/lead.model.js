@@ -22,6 +22,13 @@ const StatusHistorySchema = new mongoose.Schema({
   },
 });
 
+const FollowUpSchema = new mongoose.Schema({
+  note: { type: String, required: true, trim: true, minlength: 2, maxlength: 1000 },
+  nextFollowUpAt: { type: Date, default: null },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  createdAt: { type: Date, default: Date.now },
+});
+
 const LeadSchema = new mongoose.Schema({
   firstname: {
     type: String,
@@ -76,10 +83,12 @@ const LeadSchema = new mongoose.Schema({
     default: null,
     index: true,
   },
-  statushistory: {
-    type: [StatusHistorySchema],
-    default: [],
-  },
+  statushistory: { type: [StatusHistorySchema], default: [] },
+  followUps: { type: [FollowUpSchema], default: [] },
+  lostReason: { type: String, trim: true, maxlength: 1000, default: null },
+  isDeleted: { type: Boolean, default: false, index: true },
+  deletedAt: { type: Date, default: null },
+  deletedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   description: {
     type: String,
     trim: true,
@@ -87,6 +96,8 @@ const LeadSchema = new mongoose.Schema({
   },
 }, { timestamps: true });
 
-LeadSchema.index({ status: 1, createdAt: -1 });
+LeadSchema.index({ isDeleted: 1, status: 1, createdAt: -1 });
+LeadSchema.pre(/^find/, function excludeDeleted() { if (!this.getOptions().includeDeleted && this.getQuery().isDeleted === undefined) this.where({ isDeleted: { $ne: true } }); });
+LeadSchema.pre("aggregate", function excludeDeletedFromAggregate() { if (!this.options.includeDeleted) this.pipeline().unshift({ $match: { isDeleted: { $ne: true } } }); });
 
 module.exports = mongoose.model("Lead", LeadSchema);
