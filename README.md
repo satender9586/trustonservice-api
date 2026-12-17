@@ -5,7 +5,7 @@ Node.js, Express, Mongoose, and MongoDB API for the home service management syst
 ## Run locally
 
 ```sh
-npm install
+npm installe
 cp .env.example .env
 # Set separate secrets generated with: openssl rand -base64 48
 npm run dev
@@ -27,6 +27,7 @@ All API routes use the `/api/v1` prefix. Send JSON requests with `Content-Type: 
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/auth/register` | Current code: public | Register a user |
 | `POST` | `/api/v1/auth/login` | Public | Login and set access/refresh cookies |
+| `GET` | `/api/v1/auth/me` | Authenticated | Return the current logged-in user profile without password or token fields |
 | `POST` | `/api/v1/auth/logout` | Authenticated | Clear token cookies |
 | `POST` | `/api/v1/auth/refresh-token` | Valid refresh cookie | Rotate access and refresh tokens; access token may be expired |
 | `POST` | `/api/v1/auth/change-password` | Authenticated | Change own password; required before a new employee account can access other routes |

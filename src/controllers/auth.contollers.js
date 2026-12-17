@@ -1,5 +1,5 @@
 const { sendApiResponse, handleApiError } = require("../utils/responseHandler");
-const { registerUser, loginUser, refreshUserTokens, changeOwnPassword } = require("../services/auth.service");
+const { registerUser, loginUser, getCurrentUser, refreshUserTokens, changeOwnPassword } = require("../services/auth.service");
 
 const isProduction = require("../config/env").parseEnv().isProduction;
 const accessCookieOptions = {
@@ -40,6 +40,15 @@ const userLogin = async (req, res) => {
     }
 };
 
+const getMe = async (req, res) => {
+    try {
+        const user = await getCurrentUser(req.user.id);
+        return sendApiResponse(res, 200, "Current user retrieved successfully", user);
+    } catch (error) {
+        return handleApiError(res, error, "Failed to retrieve current user");
+    }
+};
+
 const userLogout = (_req, res) => {
     res.clearCookie("accessToken", clearCookieOptions);
     res.clearCookie("refreshToken", clearCookieOptions);
@@ -66,6 +75,6 @@ const changePassword = async (req, res) => {
     }
 };
 
-module.exports = { userRegister, userLogin, userLogout, refreshToken, changePassword };
+module.exports = { userRegister, userLogin, getMe, userLogout, refreshToken, changePassword };
 
 

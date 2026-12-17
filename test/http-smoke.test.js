@@ -17,7 +17,7 @@ test.after(async () => {
 });
 
 test("protected booking and report endpoints reject anonymous HTTP requests", async () => {
-    for (const route of ["/api/v1/bookings", "/api/v1/reports/overview", "/api/v1/audit-events"]) {
+    for (const route of ["/api/v1/auth/me", "/api/v1/bookings", "/api/v1/reports/overview", "/api/v1/audit-events"]) {
         const response = await fetch(`${baseUrl}${route}`);
         assert.equal(response.status, 401, `${route} should require authentication`);
     }

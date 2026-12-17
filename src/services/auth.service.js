@@ -33,6 +33,14 @@ const registerUser = async ({ firstname, lastname, email, password, phone } = {}
     return safeUser(user);
 };
 
+const getCurrentUser = async (userId) => {
+    const user = await User.findOne({ _id: userId, isActive: { $ne: false } })
+        .select("firstname lastname email phone role isActive mustChangePassword createdAt updatedAt")
+        .lean();
+    if (!user) throw new ApiError(404, "User account not found");
+    return user;
+};
+
 const loginUser = async ({ email, password } = {}) => {
     const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
     if (!normalizedEmail || typeof password !== "string" || !password) {
@@ -78,4 +86,4 @@ const refreshUserTokens = async (refreshToken) => {
     return generateAuthTokenWithRefreshToken(user);
 };
 
-module.exports = { registerUser, loginUser, refreshUserTokens, changeOwnPassword };
+module.exports = { registerUser, loginUser, getCurrentUser, refreshUserTokens, changeOwnPassword };

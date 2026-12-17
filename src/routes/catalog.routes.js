@@ -16,7 +16,7 @@ const createCatalogRouter = ({ type }) => {
     router.get("/:id", handlers.get);
     router.post("/", authMiddleware, authorizeRoles("admin", "manager"), handlers.create);
     router.patch("/:id", authMiddleware, authorizeRoles("admin", "manager"), handlers.update);
-    router.patch("/:id/status", authMiddleware, authorizeRoles("admin", "manager"), handlers.active);
+    router.patch("/:id/status", authMiddleware, authorizeRoles("admnpm in", "manager"), handlers.active);
     router.delete("/:id", authMiddleware, authorizeRoles("admin", "manager"), handlers.remove);
     return router;
 };
