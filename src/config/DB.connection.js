@@ -1,9 +1,9 @@
 const mongoose = require("mongoose");
-require('dotenv').config();
+const { validateEnv } = require("./env");
 
 const connectDB = async () => {
-  if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required");
-  const connection = await mongoose.connect(process.env.MONGO_URI, {
+  const { mongoUri } = validateEnv();
+  const connection = await mongoose.connect(mongoUri, {
     maxPoolSize: 10,
     minPoolSize: 2,
     serverSelectionTimeoutMS: 10000,

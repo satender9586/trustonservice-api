@@ -12,4 +12,12 @@ const recordEmployeeStat = async (userId, stat, availability) => {
     await Employee.updateOne({ user: userId }, update);
 };
 
-module.exports = { recordEmployeeStat };
+const refreshEmployeeAvailability = async (userId) => {
+    const profile = await Employee.findOne({ user: userId }).select("employmentStatus");
+    if (!profile) return;
+    const hasActiveJob = await Booking.exists({ assignedTo: userId, status: { $in: ["accepted", "on_the_way", "inprogress"] } });
+    const availability = profile.employmentStatus === "active" ? (hasActiveJob ? "busy" : "available") : "offline";
+    await Employee.updateOne({ user: userId }, { $set: { availability } });
+};
+
+module.exports = { recordEmployeeStat, refreshEmployeeAvailability };

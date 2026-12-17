@@ -11,7 +11,7 @@ const { handleApiError: sendError, sendApiResponse } = require("../utils/respons
 const { addAdditionalItem, finalizeBookingPrice } = require("../services/booking-pricing.service");
 const { confirmBooking: confirmBookingWorkflow, cancelBooking: cancelBookingWorkflow, closeBooking: closeBookingWorkflow } = require("../services/booking-management.service");
 const { assertEmployeeAvailableForBooking } = require("../services/employee.service");
-const { recordEmployeeStat } = require("../services/employee-stats.service");
+const { recordEmployeeStat, refreshEmployeeAvailability } = require("../services/employee-stats.service");
 
 const bookingStatuses = new Set(["pending", "confirmed", "assigned", "accepted", "on_the_way", "inprogress", "completed", "cancelled", "closed"]);
 const confirmBooking = async (req, res) => {
@@ -322,7 +322,7 @@ const assignBooking = async (req, res) => {
 
     try {
         const [booking, employee] = await Promise.all([
-            Booking.findById(id).select("status assignedTo scheduleAt service address"),
+            Booking.findById(id).select("status assignedTo scheduleAt service address assignments"),
             User.findOne({ _id: employeeId, role: "employee", isActive: true }).select("_id"),
         ]);
         if (!booking) return res.status(404).json(new ApiError(404, "Booking not found", []));
@@ -377,6 +377,8 @@ const assignBooking = async (req, res) => {
         }
 
         await recordEmployeeStat(employee._id, "totalAssigned");
+        const previousWasAccepted = booking.assignments.some((assignment) => String(assignment.employee) === String(previousAssignee) && assignment.response === "accepted");
+        if (previousAssignee && previousWasAccepted) await refreshEmployeeAvailability(previousAssignee);
 
         return sendApiResponse(res, 200, "Booking assigned successfully", await populateBooking(Booking.findById(updated._id)));
     } catch (error) {
@@ -390,14 +392,23 @@ const updateBooking = async (req, res) => {
     const body = req.body ?? {};
     const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
     if (unknown.length) return res.status(400).json(new ApiError(400, "Unsupported booking fields", unknown));
+    if (!Object.keys(body).length) return res.status(400).json(new ApiError(400, "At least one editable booking field is required", []));
+    if (body.address !== undefined && (typeof body.address !== "string" || !body.address.trim() || body.address.trim().length > 500)) return res.status(400).json(new ApiError(400, "address must contain 1–500 characters", []));
+    if (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 2000)) return res.status(400).json(new ApiError(400, "notes must be text with at most 2000 characters", []));
     const updates = { ...body };
-    if (updates.scheduleAt) {
+    if (updates.scheduleAt !== undefined) {
         updates.scheduleAt = new Date(updates.scheduleAt);
         if (Number.isNaN(updates.scheduleAt.getTime())) return res.status(400).json(new ApiError(400, "Invalid scheduleAt date", []));
     }
+    const changesScheduling = body.scheduleAt !== undefined || body.address !== undefined;
     try {
-        const booking = await Booking.findByIdAndUpdate(req.params.id, { $set: updates }, { new: true, runValidators: true });
-        if (!booking) return res.status(404).json(new ApiError(404, "Booking not found", []));
+        const existing = await Booking.findById(req.params.id).select("status assignedTo");
+        if (!existing) return res.status(404).json(new ApiError(404, "Booking not found", []));
+        if (changesScheduling && (!['pending', 'confirmed'].includes(existing.status) || existing.assignedTo)) return res.status(409).json(new ApiError(409, "Schedule and address can only change before employee assignment; reassign through the availability-checked assignment workflow", []));
+        const filter = { _id: req.params.id };
+        if (changesScheduling) Object.assign(filter, { status: { $in: ['pending', 'confirmed'] }, assignedTo: null });
+        const booking = await Booking.findOneAndUpdate(filter, { $set: updates }, { new: true, runValidators: true });
+        if (!booking) return res.status(409).json(new ApiError(409, "Booking changed while the update was being saved. Reload and retry.", []));
         return sendApiResponse(res, 200, "Booking updated successfully", await populateBooking(Booking.findById(booking._id)));
     } catch (error) {
         return sendError(res, error, "Failed to update booking");
@@ -417,10 +428,6 @@ const deleteBooking = async (req, res) => {
             if (!existing) return res.status(404).json(new ApiError(404, "Booking not found", []));
             return res.status(409).json(new ApiError(409, "Only unassigned pending or confirmed bookings can be deleted; preserve assigned or completed service history", []));
         }
-        await Promise.all([
-            Customer.updateOne({ _id: booking.customer }, { $pull: { allbookings: booking._id } }),
-            booking.lead ? Lead.updateOne({ _id: booking.lead, booking: booking._id }, { $set: { booking: null } }) : Promise.resolve(),
-        ]);
         return sendApiResponse(res, 200, "Booking archived successfully", { id: booking._id, isDeleted: true, deletedAt: booking.deletedAt });
     } catch (error) {
         return sendError(res, error, "Failed to delete booking");

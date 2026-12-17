@@ -293,7 +293,7 @@ const updateOwnProfile = async (userId, updates) => {
 };
 
 const localParts = (date) => {
-    const timeZone = process.env.BUSINESS_TIMEZONE || "Asia/Kolkata";
+    const timeZone = require("../config/env").parseEnv().businessTimeZone;
     const parts = new Intl.DateTimeFormat("en-CA", {
         timeZone, year: "numeric", month: "2-digit", day: "2-digit", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     }).formatToParts(date);

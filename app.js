@@ -1,4 +1,5 @@
-require("dotenv").config();
+const { parseEnv, validateEnv } = require("./src/config/env");
+const config = parseEnv();
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
@@ -26,17 +27,11 @@ const { uploadDir } = require("./src/controllers/upload.controller");
 const app = express();
 let databaseConnection;
 
-const isProduction = process.env.NODE_ENV === "production";
-const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? "")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-if (!isProduction && !allowedOrigins.length) {
-    allowedOrigins.push("http://localhost:5173", "http://127.0.0.1:5173");
-}
+const isProduction = config.isProduction;
+const allowedOrigins = config.allowedOrigins;
 
 app.disable("x-powered-by");
-app.set("trust proxy", process.env.TRUST_PROXY_HOPS ? Number(process.env.TRUST_PROXY_HOPS) : false);
+app.set("trust proxy", config.trustProxyHops || false);
 app.use(helmet());
 
 // Connect before opening the listener so health and API traffic reflect DB availability.
@@ -105,19 +100,8 @@ app.use((error, _req, res, _next) => {
 });
 
 const startServer = async () => {
-    const requiredEnv = ["MONGO_URI", "JWT_SECRET", "JWT_REFRESH_SECRET"];
-    const missingEnv = requiredEnv.filter((name) => !process.env[name]);
-    if (missingEnv.length) throw new Error(`Missing required environment variables: ${missingEnv.join(", ")}`);
-    if (isProduction && !allowedOrigins.length) throw new Error("Set ALLOWED_ORIGINS to trusted frontend origins in production");
-    if (isProduction && requiredEnv.slice(1).some((name) => process.env[name].length < 32)) {
-        throw new Error("JWT_SECRET and JWT_REFRESH_SECRET must each be at least 32 characters in production");
-    }
-    if (process.env.TRUST_PROXY_HOPS && !Number.isInteger(Number(process.env.TRUST_PROXY_HOPS))) {
-        throw new Error("TRUST_PROXY_HOPS must be an integer");
-    }
-
-    const port = Number(process.env.PORT || 3000);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be a valid TCP port");
+    const validatedConfig = validateEnv();
+    const port = validatedConfig.port;
     await startDatabase();
 
     const server = app.listen(port, "0.0.0.0", () => console.log(`API listening on port ${port}`));

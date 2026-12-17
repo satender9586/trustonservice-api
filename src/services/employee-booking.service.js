@@ -7,7 +7,8 @@ const Employee = require("../models/employee.model");
 const Review = require("../models/review.model");
 const Attendance = require("../models/attendance.model");
 
-const businessDateKey = (date) => new Intl.DateTimeFormat("en-CA", { timeZone: process.env.BUSINESS_TIMEZONE || "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+const businessTimeZone = require("../config/env").parseEnv().businessTimeZone;
+const businessDateKey = (date) => new Intl.DateTimeFormat("en-CA", { timeZone: businessTimeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 const ApiError = require("../utils/ApiError");
 
 const populateJob = (query) => query

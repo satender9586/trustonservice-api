@@ -6,12 +6,12 @@ Node.js, Express, Mongoose, and MongoDB API for the home service management syst
 
 ```sh
 npm install
+cp .env.example .env
+# Set separate secrets generated with: openssl rand -base64 48
 npm run dev
 ```
 
-The server defaults to port `3000`. Configure the MongoDB connection and token secrets in `.env` as expected by `src/config/DB.connection.js` and `src/utils/Tokens.js`.
-
-Required startup settings are `MONGO_URI`, `JWT_SECRET`, and `JWT_REFRESH_SECRET`. In production, also set `ALLOWED_ORIGINS` to a comma-separated list of trusted frontend origins, `NODE_ENV=production`, and `PORT`. Set `TRUST_PROXY_HOPS` only when deployed behind a known reverse proxy. The server validates configuration and connects to MongoDB before it starts listening.
+`src/config/env.js` validates all runtime settings. `MONGO_URI`, `JWT_SECRET`, and `JWT_REFRESH_SECRET` are required; secrets must differ and be at least 32 characters. It also validates the port, MongoDB URL, exact CORS origins, proxy hop count, business timezone, and upload size. Production requires `ALLOWED_ORIGINS`. `UPLOAD_DIR` defaults to `./uploads`; mount persistent service storage in production. `.env` is local-only and ignored by Git; `.env.example` contains placeholders. The server validates configuration and connects to MongoDB before listening.
 
 `GET /health` reports whether MongoDB is connected. Helmet applies standard HTTP security headers. Authentication requests are limited to 20 per IP per 15 minutes, public lead submissions to 30, and public complaint and review submissions to 10 each. The current limiter uses in-memory storage; multi-instance deployments should configure a shared store such as Redis.
 
@@ -28,7 +28,7 @@ All API routes use the `/api/v1` prefix. Send JSON requests with `Content-Type: 
 | `POST` | `/api/v1/auth/register` | Current code: public | Register a user |
 | `POST` | `/api/v1/auth/login` | Public | Login and set access/refresh cookies |
 | `POST` | `/api/v1/auth/logout` | Authenticated | Clear token cookies |
-| `POST` | `/api/v1/auth/refresh-token` | Authenticated by current router | Rotate tokens using refresh cookie |
+| `POST` | `/api/v1/auth/refresh-token` | Valid refresh cookie | Rotate access and refresh tokens; access token may be expired |
 | `POST` | `/api/v1/auth/change-password` | Authenticated | Change own password; required before a new employee account can access other routes |
 
 Register payload:
@@ -53,7 +53,7 @@ Login payload:
 }
 ```
 
-Authentication business logic lives in `src/services/auth.service.js`; the controller handles HTTP input, cookies, and shared response formatting. Public registration always creates a customer account regardless of a supplied `role`. Auth responses remove the password field. Refresh currently requires both the authenticated route middleware and a valid refresh cookie, as configured in `auth.routes.js`.
+Authentication business logic lives in `src/services/auth.service.js`; the controller handles HTTP input, cookies, and shared response formatting. Public registration always creates a customer account regardless of a supplied `role`. Auth responses remove the password field. Token refresh validates the HttpOnly refresh cookie directly and does not require a still-valid access token.
 
 ## Service catalog: categories and services
 
@@ -168,8 +168,9 @@ Every booking route requires an authenticated admin or manager. Employees use th
 | `POST` | `/api/v1/bookings/:id/assign` | Assign or reassign an employee; appends to assignment history |
 | `POST` | `/api/v1/bookings/:id/items` | Admin/manager adds a customer-approved price item |
 | `POST` | `/api/v1/bookings/:id/finalize-price` | Admin/manager locks the inspected final price |
-| `PATCH` | `/api/v1/bookings/:id` | Edit schedule, address, or notes |
-| `DELETE` | `/api/v1/bookings/:id` | Delete an unassigned pending/confirmed booking; operational history is retained |
+| `PATCH` | `/api/v1/bookings/:id` | Edit schedule, address, or notes; schedule/address edits are restricted to unassigned bookings |
+| `DELETE` | `/api/v1/bookings/:id` | Archive an unassigned pending/confirmed booking; preserves customer and lead links |
+| `POST` | `/api/v1/bookings/:id/restore` | Restore an archived unassigned pending/confirmed booking |
 
 ### Convert a confirmed lead
 
@@ -289,6 +290,8 @@ Assignment payload:
 ```
 
 Only an authenticated admin or manager can call this endpoint. It verifies that the selected user has role `employee`, requires a `confirmed` booking (or an already assigned/accepted booking for reassignment), checks the employee profile's active status, availability, configured service skill/area, working schedule, blocked dates, and overlapping bookings, then sets `assignedTo`, changes the status to `assigned`, and records assignment and status history. If an employee rejects an assignment with a reason, the booking returns to `confirmed` for reassignment. Conditional updates prevent a concurrent assignment from silently replacing another one.
+
+Booking edits only accept non-empty `scheduleAt`, `address`, and `notes` fields. Schedule or address changes are rejected after employee assignment so availability checks cannot be bypassed. Reassigning an accepted booking releases the previous employee's busy state when they have no other active assignments.
 
 Booking edit payload example:
 
@@ -428,7 +431,7 @@ Create employee payload example:
 }
 ```
 
-Weekly days use `0` for Sunday through `6` for Saturday and times use `HH:mm`. When omitted, availability defaults to Monday–Saturday, 09:00–18:00 in `BUSINESS_TIMEZONE` (default `Asia/Kolkata`). Assignment checks active employment/account, manual availability, service skill (when skills are configured), service area (when configured), working hours, blocked dates, service duration, and overlapping assigned work. Deactivation is rejected while the employee has assigned/accepted/in-progress bookings, and deactivated accounts are rejected by authentication middleware immediately. Accepting a booking marks the employee busy; rejection or completion releases them as available. Employee assignment counters update alongside those actions. Check-in is limited to one record per local date; a check-out closes the open attendance record. Photo endpoints store HTTPS asset URLs; the frontend must upload the image to the configured object store first (binary upload/storage signing is not implemented in this API).
+Weekly days use `0` for Sunday through `6` for Saturday and times use `HH:mm`. When omitted, availability defaults to Monday–Saturday, 09:00–18:00 in `BUSINESS_TIMEZONE` (default `Asia/Kolkata`). Assignment checks active employment/account, manual availability, service skill (when skills are configured), service area (when configured), working hours, blocked dates, service duration, and overlapping assigned work. Deactivation is rejected while the employee has assigned/accepted/in-progress bookings, and deactivated accounts are rejected by authentication middleware immediately. Accepting a booking marks the employee busy; rejection or completion releases them as available. Employee assignment counters update alongside those actions. Check-in is limited to one record per local date; a check-out closes the open attendance record. Photo endpoints accept asset URLs from the API’s direct upload endpoint; uploads are stored on the service filesystem (configure a persistent volume).
 
 Employee job progression is `assigned → accepted → on_the_way → inprogress → completed`. Rejecting requires `{ "reason": "..." }` and returns the booking to `confirmed` for reassignment. Completion requires a finalized customer-approved amount, completion notes, and both a before and after proof photo. Proof photos use `{ "kind": "before|after", "url": "https://...", "caption": "optional" }`; before photos are accepted before/during work and after photos during/after work. Employee-authored customer feedback is a separate one-time rating/message about the customer. Payment collection is allowed only after completion and price finalization, and only up to the remaining amount. Payload: `{ "amount": 1200, "method": "upi", "reference": "UPI-transaction-id", "note": "optional" }` (`reference` is required for UPI); cash uses `method: "cash"`. Partial and full balances are reflected in `paidamount` and `paymentStatus` on the booking; payment records remain in employee job/work history.
 
@@ -532,4 +535,4 @@ Lead listing supports `page`, `limit` (up to 100), `search`, `status`, `category
 
 Upload files directly to this API using `POST /api/v1/uploads` with the raw file bytes as the request body and `Content-Type: image/jpeg`, `image/png`, `image/webp`, or `application/pdf`. Admins, managers, and employees may upload; files are limited by `MAX_UPLOAD_BYTES` (default 10 MB; maximum 100 MB), signature checked, assigned a random name, and saved under `UPLOAD_DIR` (default `<project>/uploads`). The returned `/uploads/:filename` URL requires authentication. Configure `UPLOAD_DIR` on persistent service storage before deployment; this implementation does not use a third-party storage provider.
 
-Booking and lead deletion now archives records and has restore routes for eligible records. Customer address removal is archival so booking snapshots and address history remain intact. Employee job routes enforce the employee role at routing and controller boundaries. Shared schema middleware is available and used for lead follow-ups; older controllers retain their existing field-specific validation. The test suite currently covers shared request validation and role authorization middleware. Transactions have not yet been added to multi-document workflows; MongoDB transactions require a replica set or sharded deployment. Refunds, warranty automation, notifications, calendar/reminders, invoices/earnings reports, upload cleanup/retention, a shared multi-instance rate-limit store, and broader API/database integration tests remain planned. See [PROJECT_FLOW.md](PROJECT_FLOW.md) for the roadmap and workflow status.
+Booking and lead deletion now archives records and has restore routes for eligible records. Customer address removal is archival so booking snapshots and address history remain intact. Employee job routes enforce the employee role at routing and controller boundaries. Shared schema middleware is available and used for lead follow-ups; older controllers retain their existing field-specific validation. The test suite covers shared request validation, authorization, HTTP route guards, refresh-cookie flow, and booking close/cancel validation. It does not currently execute database-backed full lifecycle flows. Transactions have not yet been added to multi-document workflows; MongoDB transactions require a replica set or sharded deployment. Refunds, warranty automation, notifications, calendar/reminders, invoices/earnings reports, upload cleanup/retention, a shared multi-instance rate-limit store, and broader API/database integration tests remain planned. See [PROJECT_FLOW.md](PROJECT_FLOW.md) for the roadmap and workflow status.

@@ -1,7 +1,7 @@
 const { sendApiResponse, handleApiError } = require("../utils/responseHandler");
 const { registerUser, loginUser, refreshUserTokens, changeOwnPassword } = require("../services/auth.service");
 
-const isProduction = process.env.NODE_ENV === "production";
+const isProduction = require("../config/env").parseEnv().isProduction;
 const accessCookieOptions = {
     httpOnly: true,
     secure: isProduction,

@@ -5,14 +5,15 @@ const { Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const ApiError = require("../utils/ApiError");
 const { sendApiResponse, handleApiError } = require("../utils/responseHandler");
+const config = require("../config/env").parseEnv();
 
-const uploadDir = path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"));
+const uploadDir = config.uploadDir;
 const supported = new Map([["image/jpeg", ".jpg"], ["image/png", ".png"], ["image/webp", ".webp"], ["application/pdf", ".pdf"]]);
 const uploadFile = async (req, res) => {
   const mime = String(req.headers["content-type"] || "").split(";")[0].toLowerCase();
   const extension = supported.get(mime);
   if (!extension) return res.status(415).json(new ApiError(415, "Upload must be JPEG, PNG, WebP, or PDF", []));
-  const maxBytes = Number(process.env.MAX_UPLOAD_BYTES || 10 * 1024 * 1024);
+  const maxBytes = config.maxUploadBytes;
   const declared = Number(req.headers["content-length"] || 0);
   if (declared > maxBytes) return res.status(413).json(new ApiError(413, "Upload exceeds the 10 MB limit", []));
   const filename = `${crypto.randomUUID()}${extension}`;

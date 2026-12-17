@@ -1,4 +1,6 @@
 const jsonwebToken = require("jsonwebtoken");
+const { validateEnv } = require("../config/env");
+const getSecrets = () => validateEnv();
 
 const generateAuthToken = async (user) => {
   try {
@@ -7,7 +9,7 @@ const generateAuthToken = async (user) => {
       email: user.email,
       role: user.role,
     };
-    return jsonwebToken.sign(payload, process.env.JWT_SECRET, { expiresIn: "1h"});
+    return jsonwebToken.sign(payload, getSecrets().jwtSecret, { expiresIn: "1h"});
   } catch (error) {
     throw new Error("Failed to generate auth token");
   }
@@ -20,7 +22,7 @@ const generateRefreshToken = async (user) => {
             email: user.email,
             role: user.role,
         };
-        return jsonwebToken.sign(payload, process.env.JWT_REFRESH_SECRET, { expiresIn: "7d"});
+        return jsonwebToken.sign(payload, getSecrets().jwtRefreshSecret, { expiresIn: "7d"});
 
     }catch (error){
         throw new Error("Failed to generate refresh token");
@@ -30,7 +32,7 @@ const generateRefreshToken = async (user) => {
 
 const verifyAuthToken = async (token) => {
     try{
-        return jsonwebToken.verify(token, process.env.JWT_SECRET);
+        return jsonwebToken.verify(token, getSecrets().jwtSecret);
     }catch (error){
         throw new Error("Invalid auth token OR token expired");
     }
@@ -38,7 +40,7 @@ const verifyAuthToken = async (token) => {
 
 const verifyRefreshToken = async (token) => {
     try{
-        return jsonwebToken.verify(token, process.env.JWT_REFRESH_SECRET);
+        return jsonwebToken.verify(token, getSecrets().jwtRefreshSecret);
     }catch (error){
         throw new Error("Invalid refresh token");
     }
