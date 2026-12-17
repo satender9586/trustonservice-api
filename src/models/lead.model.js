@@ -70,6 +70,12 @@ const LeadSchema = new mongoose.Schema({
     ref: "Booking",
     default: null,
   },
+  customer: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Customer",
+    default: null,
+    index: true,
+  },
   statushistory: {
     type: [StatusHistorySchema],
     default: [],

@@ -149,6 +149,7 @@ const BookingSchema = mongoose.Schema(
     },
     customerReview: { type: mongoose.Schema.Types.ObjectId, ref: "Review", default: null },
     address: { type: String, required: true, trim: true, maxlength: 500 },
+    customerAddressId: { type: mongoose.Schema.Types.ObjectId, default: null },
     scheduleAt: { type: Date, required: true },
     baseAmount: { type: Number, min: 0 },
     amount: { type: Number, min: 0, default: 0 },

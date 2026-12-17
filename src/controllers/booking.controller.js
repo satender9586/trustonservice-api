@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Booking = require("../models/booking.model");
 const Lead = require("../models/lead.model");
 const Customer = require("../models/customer.model");
+const customerService = require("../services/customer.service");
 const Category = require("../models/category.model");
 const Service = require("../models/service.model");
 const User = require("../models/user.model");
@@ -89,11 +90,16 @@ const createBookingFromLead = async (req, res) => {
     const { leadId } = req.params;
     if (!isValidId(leadId)) return res.status(400).json(new ApiError(400, "Invalid lead id", []));
 
-    const { scheduleAt, address, amount, notes } = req.body ?? {};
+    const { scheduleAt, address, customerAddressId, amount, notes } = req.body ?? {};
+    const unknownFields = Object.keys(req.body ?? {}).filter((field) => !["scheduleAt", "address", "customerAddressId", "amount", "notes"].includes(field));
+    if (unknownFields.length) return res.status(400).json(new ApiError(400, "Unsupported booking fields", unknownFields));
     const scheduledDate = new Date(scheduleAt);
     if (!scheduleAt || Number.isNaN(scheduledDate.getTime())) return res.status(400).json(new ApiError(400, "A valid scheduleAt date is required", []));
-    if (typeof address !== "string" || !address.trim()) return res.status(400).json(new ApiError(400, "Service address is required", []));
+    if (Boolean(address) === Boolean(customerAddressId)) return res.status(400).json(new ApiError(400, "Provide either address text or customerAddressId", []));
+    if (address !== undefined && !(customerAddressId && address === "") && (typeof address !== "string" || !address.trim() || address.trim().length > 500)) return res.status(400).json(new ApiError(400, "Service address must contain 1–500 characters", []));
+    if (customerAddressId && !isValidId(customerAddressId)) return res.status(400).json(new ApiError(400, "Invalid customerAddressId", []));
     if (amount !== undefined && (!Number.isFinite(Number(amount)) || Number(amount) < 0)) return res.status(400).json(new ApiError(400, "Amount must be a non-negative number", []));
+    if (notes !== undefined && (typeof notes !== "string" || notes.trim().length > 2000)) return res.status(400).json(new ApiError(400, "notes must be text with at most 2000 characters", []));
 
     let createdCustomerId;
     let createdBookingId;
@@ -112,18 +118,22 @@ const createBookingFromLead = async (req, res) => {
         if (String(service.category) !== String(category._id)) return res.status(400).json(new ApiError(400, "Lead service does not belong to its category", []));
         const startingAmount = Number(amount ?? service.staringPrice ?? 0);
 
-        let customer = await Customer.findOne({ $or: [{ email: lead.email }, { phone: lead.phone }] });
-        if (!customer) {
-            customer = await Customer.create({
-                firstName: lead.firstname,
-                lastname: lead.lastname,
-                email: lead.email,
-                phone: lead.phone,
-                lead: lead._id,
-            });
-            createdCustomerId = customer._id;
-        } else if (!customer.lead) {
-            customer.lead = lead._id;
+        const resolved = await customerService.resolveCustomer({
+            firstName: lead.firstname,
+            lastname: lead.lastname,
+            email: lead.email,
+            phone: lead.phone,
+            source: "lead",
+            leadId: lead._id,
+            actorId: req.user.id,
+            returnMeta: true,
+        });
+        const customer = resolved.customer;
+        if (resolved.created) createdCustomerId = customer._id;
+        let serviceAddress = address?.trim();
+        if (customerAddressId) {
+            const savedAddress = await customerService.getCustomerAddress(customer._id, customerAddressId);
+            serviceAddress = savedAddress.address?.trim() || [savedAddress.line, savedAddress.line2, savedAddress.area, savedAddress.city, savedAddress.state, savedAddress.pincode].filter(Boolean).join(", ");
         }
 
         const booking = await Booking.create({
@@ -132,7 +142,8 @@ const createBookingFromLead = async (req, res) => {
             category: category._id,
             service: service._id,
             servicename: service.servicename,
-            address: address.trim(),
+            address: serviceAddress,
+            customerAddressId: customerAddressId ?? null,
             scheduleAt: scheduledDate,
             baseAmount: startingAmount,
             amount: startingAmount,
@@ -152,8 +163,7 @@ const createBookingFromLead = async (req, res) => {
             return res.status(409).json(new ApiError(409, "Lead changed while the booking was being created. Refresh and retry.", []));
         }
 
-        customer.allbookings.push(booking._id);
-        await customer.save();
+        await customerService.linkBooking(customer._id, booking._id);
         const result = await populateBooking(Booking.findById(booking._id));
         return sendApiResponse(res, 201, "Booking created from confirmed lead", result);
     } catch (error) {
@@ -162,6 +172,7 @@ const createBookingFromLead = async (req, res) => {
             if (failedBooking?.lead) {
                 await Lead.updateOne({ _id: failedBooking.lead, booking: failedBooking._id }, { $set: { booking: null } }).catch(() => {});
             }
+            if (failedBooking?.customer) await Customer.updateOne({ _id: failedBooking.customer }, { $pull: { allbookings: failedBooking._id } }).catch(() => {});
         }
         if (createdCustomerId) await Customer.findByIdAndDelete(createdCustomerId).catch(() => {});
         return sendError(res, error, "Failed to create booking from lead");
@@ -175,10 +186,20 @@ const createBooking = async (req, res) => {
     const scheduleAt = new Date(body.scheduleAt);
     if (!customerInput || typeof customerInput !== "object") return res.status(400).json(new ApiError(400, "Customer details are required", []));
     const { firstName, lastname = "", email, phone } = customerInput;
-    if (![firstName, email, phone, body.category, body.service, body.address].every((value) => typeof value === "string" && value.trim())) {
-        return res.status(400).json(new ApiError(400, "Customer name, email, phone, category, service, and address are required", []));
+    if (![firstName, phone, body.category, body.service].every((value) => typeof value === "string" && value.trim())) {
+        return res.status(400).json(new ApiError(400, "Customer name and phone, category, and service are required", []));
     }
+    const hasAddressText = typeof body.address === "string" && Boolean(body.address.trim());
+    const hasSavedAddress = Boolean(body.customerAddressId);
+    if (hasAddressText === hasSavedAddress) return res.status(400).json(new ApiError(400, "Provide either address text or customerAddressId", []));
+    if (body.address !== undefined && !(body.customerAddressId && body.address === "") && (typeof body.address !== "string" || !body.address.trim() || body.address.trim().length > 500)) return res.status(400).json(new ApiError(400, "Service address must contain 1–500 characters", []));
+    if (body.customerAddressId && !isValidId(body.customerAddressId)) return res.status(400).json(new ApiError(400, "Invalid customerAddressId", []));
+    if (email !== undefined && (typeof email !== "string" || (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())))) return res.status(400).json(new ApiError(400, "Customer email must be valid when provided", []));
+    if (Object.keys(customerInput).some((key) => !["firstName", "lastname", "email", "phone"].includes(key))) return res.status(400).json(new ApiError(400, "Unsupported customer fields", Object.keys(customerInput).filter((key) => !["firstName", "lastname", "email", "phone"].includes(key))));
     if (Number.isNaN(scheduleAt.getTime())) return res.status(400).json(new ApiError(400, "A valid scheduleAt date is required", []));
+    const allowedBookingFields = ["customer", "scheduleAt", "category", "service", "address", "customerAddressId", "amount", "notes"];
+    const unsupportedBookingFields = Object.keys(body).filter((key) => !allowedBookingFields.includes(key));
+    if (unsupportedBookingFields.length) return res.status(400).json(new ApiError(400, "Unsupported booking fields", unsupportedBookingFields));
     if (!isValidId(body.category) || !isValidId(body.service)) return res.status(400).json(new ApiError(400, "Valid category and service IDs are required", []));
 
     let newCustomerId;
@@ -190,28 +211,34 @@ const createBooking = async (req, res) => {
         const startingAmount = Number(body.amount ?? service.staringPrice ?? 0);
         if (!Number.isFinite(startingAmount) || startingAmount < 0) return res.status(400).json(new ApiError(400, "Amount must be a non-negative number", []));
 
-        let customer = await Customer.findOne({ $or: [{ email: email.trim().toLowerCase() }, { phone: phone.trim() }] });
-        if (!customer) {
-            customer = await Customer.create({ firstName: firstName.trim(), lastname: lastname.trim(), email: email.trim().toLowerCase(), phone: phone.trim() });
-            newCustomerId = customer._id;
+        const resolved = await customerService.resolveCustomer({ firstName, lastname, email: email?.trim().toLowerCase(), phone, source: "phone", actorId: req.user.id, returnMeta: true });
+        const customer = resolved.customer;
+        if (resolved.created) newCustomerId = customer._id;
+        let serviceAddress = body.address?.trim();
+        if (body.customerAddressId) {
+            const savedAddress = await customerService.getCustomerAddress(customer._id, body.customerAddressId);
+            serviceAddress = savedAddress.address?.trim() || [savedAddress.line, savedAddress.line2, savedAddress.area, savedAddress.city, savedAddress.state, savedAddress.pincode].filter(Boolean).join(", ");
         }
         const booking = await Booking.create({
             customer: customer._id,
             category: category._id,
             service: service._id,
             servicename: service.servicename,
-            address: body.address.trim(),
+            address: serviceAddress,
+            customerAddressId: body.customerAddressId ?? null,
             scheduleAt,
             baseAmount: startingAmount,
             amount: startingAmount,
             notes: body.notes,
         });
         newBookingId = booking._id;
-        customer.allbookings.push(booking._id);
-        await customer.save();
+        await customerService.linkBooking(customer._id, booking._id);
         return sendApiResponse(res, 201, "Booking created successfully", await populateBooking(Booking.findById(booking._id)));
     } catch (error) {
-        if (newBookingId) await Booking.findByIdAndDelete(newBookingId).catch(() => {});
+        if (newBookingId) {
+            const failedBooking = await Booking.findByIdAndDelete(newBookingId).catch(() => null);
+            if (failedBooking?.customer) await Customer.updateOne({ _id: failedBooking.customer }, { $pull: { allbookings: failedBooking._id } }).catch(() => {});
+        }
         if (newCustomerId) await Customer.findByIdAndDelete(newCustomerId).catch(() => {});
         return sendError(res, error, "Failed to create booking");
     }

@@ -184,7 +184,7 @@ Every booking route requires an authenticated admin or manager. Employees use th
 }
 ```
 
-The lead must have status `confirmed`. Category and service are taken from the lead. The API reuses a customer by email or phone, or creates one, then links the booking to the lead and customer. A lead can only be converted once. The booking starts as `pending`; an admin/manager confirms it before assigning an employee. `scheduleAt` and `address` are required; `amount` defaults to the selected service's starting price (or `0`), and `notes` is optional.
+The lead must have status `confirmed`. Category and service are taken from the lead. The API resolves the customer by normalized phone and email, rejects conflicting contact matches, and links the lead and booking into customer history. A lead can only be converted once. The booking starts as `pending`; an admin/manager confirms it before assigning an employee. `scheduleAt` and either `address` or the customer's `customerAddressId` are required; `amount` defaults to the selected service's starting price (or `0`), and `notes` is optional.
 
 ### Create a direct-call booking
 
@@ -205,13 +205,69 @@ The lead must have status `confirmed`. Category and service are taken from the l
 }
 ```
 
-Customer `firstName`, `email`, and `phone`, plus `category`, `service`, `scheduleAt`, and `address`, are required. The service must be active and belong to the selected active category. If omitted, `amount` uses the service starting price when available, otherwise `0`.
+Customer `firstName` and `phone`, plus `category`, `service`, `scheduleAt`, and either `address` or `customerAddressId`, are required. Email is optional for phone callers. A saved address ID must belong to the resolved customer. The service must be active and belong to the selected active category. If omitted, `amount` uses the service starting price when available, otherwise `0`.
 
 Direct-call bookings also start as `pending`. Confirm with `POST /api/v1/bookings/:id/confirm`; an optional note can be supplied:
 
 ```json
 { "note": "Customer confirmed the appointment for Saturday morning." }
 ```
+
+## Customer management
+
+The admin/manager customer module keeps one profile linked to its leads, bookings, complaints, reviews, employee feedback, payments, and saved addresses. Phone is the primary matching key; formatting punctuation is normalized when matching legacy records. Email and phone resolving to separate profiles returns a conflict for staff to reconcile instead of merging two customers silently. Existing customers with no email remain supported for direct phone bookings.
+
+| Method | Route | Access | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/customers` | Admin/manager | Search/filter customers with booking/complaint/review/payment totals |
+| `POST` | `/api/v1/customers` | Admin/manager | Create a customer profile |
+| `GET` | `/api/v1/customers/:id` | Admin/manager | Read contact details, saved addresses, notes, and lifetime summary |
+| `PATCH` | `/api/v1/customers/:id` | Admin/manager | Update contact info, notes, tags, or source |
+| `PATCH` | `/api/v1/customers/:id/status` | Admin/manager | Activate/deactivate; deactivation requires no active booking or complaint |
+| `DELETE` | `/api/v1/customers/:id` | Admin/manager | Soft archive; blocked by active bookings or complaints |
+| `POST` | `/api/v1/customers/:id/restore` | Admin/manager | Restore an archived customer if contact identity is still unique |
+| `GET` | `/api/v1/customers/:id/history` | Admin/manager | Paginated booking, lead, complaint, review, payment, and employee-feedback history |
+| `POST` | `/api/v1/customers/:id/addresses` | Admin/manager | Add a saved service address |
+| `PATCH` | `/api/v1/customers/:id/addresses/:addressId` | Admin/manager | Edit a saved address |
+| `POST` | `/api/v1/customers/:id/addresses/:addressId/default` | Admin/manager | Make an address the one default address |
+| `DELETE` | `/api/v1/customers/:id/addresses/:addressId` | Admin/manager | Remove a saved address; promotes another address if it was default |
+
+List filters: `search`, `isActive=true|false`, `source`, `from`, `to`, `includeArchived=true|false`, `page`, and `limit` (1–100). The default excludes archived customers. `GET /:id/history` accepts `type=all|bookings|leads|complaints|reviews|payments|employeeFeedback`; each section has independent pagination metadata for the requested page and limit.
+
+Create customer payload (email is optional):
+
+```json
+{
+  "firstName": "Aman",
+  "lastname": "Verma",
+  "phone": "+91 98765 43210",
+  "email": "aman@example.com",
+  "source": "phone",
+  "tags": ["repeat-customer", "hvac"],
+  "notes": "Prefers afternoon appointments"
+}
+```
+
+Saved address payload:
+
+```json
+{
+  "label": "home",
+  "name": "Aman Verma",
+  "phone": "9876543210",
+  "line": "Flat 12, Tower B",
+  "area": "Sector 21",
+  "city": "Noida",
+  "state": "Uttar Pradesh",
+  "pincode": "201301",
+  "landmark": "Near City Park",
+  "instructions": "Call on arrival",
+  "location": { "latitude": 28.58, "longitude": 77.32 },
+  "isDefault": true
+}
+```
+
+Customer addresses require `line` and `area`; only one may be default, and the first saved address becomes default automatically. Direct-call and lead-conversion booking payloads may supply `customerAddressId` instead of free-form `address`; the booking retains an address text snapshot and the selected saved-address ID. When contact fields match multiple existing profiles or match separate profiles, the API returns `409` and requires duplicate reconciliation before proceeding. If an existing customer login account matches the profile, contact/name edits and active/archive changes synchronize to that account; changing an account email to empty is rejected.
 
 Only pending bookings can be confirmed. Booking status history records creation, confirmation, assignment, employee response, and work progression.
 
@@ -470,6 +526,6 @@ Complaint statuses are `open`, `in_progress`, `escalated`, `resolved`, `closed`,
 
 ## Current scope and design gaps
 
-Implemented API modules are auth, leads, bookings with confirmation, assignment/status history, itemized price finalization, employee account/profile/availability/attendance/work-history management, employee job execution with proof-photo metadata and payment collection, employee complaint work, customer review submission/moderation, and complaint cases linked to completed bookings. Customer, category, and service models support booking creation and history, but these modules do not yet have their own CRUD routes. Remaining design gaps include upload signing/storage, admin booking closure/cancellation and refunds, warranty claim automation, soft deletion, activity logs, notifications, complete RBAC for other modules, and pagination.
+Implemented API modules are auth, leads, bookings with confirmation, assignment/status history, itemized price finalization, customer profile/address/history management, category/service catalog management, employee account/profile/availability/attendance/work-history management, employee job execution with proof-photo metadata and payment collection, employee complaint work, customer review submission/moderation, and complaint cases linked to completed bookings. Remaining design gaps include upload signing/storage, admin booking closure/cancellation and refunds, warranty claim automation, audit logging, notifications, systematic RBAC coverage for older modules, and additional pagination on legacy endpoints.
 
 Booking assignment records the employee and reassignment history, and the employee routes restrict actions to the current assignee. Assignment checks profile availability, service skill/area where configured, and overlapping work. Allowed deletes permanently remove records, while the design requires soft delete. Booking deletion is limited to unassigned pending/confirmed records, and linked leads cannot be deleted. See [PROJECT_FLOW.md](PROJECT_FLOW.md) for the roadmap and workflow status.
