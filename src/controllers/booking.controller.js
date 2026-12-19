@@ -120,10 +120,10 @@ const createBookingFromLead = async (req, res) => {
     const { scheduleAt, address, customerAddressId, amount, notes } = req.body ?? {};
     const unknownFields = Object.keys(req.body ?? {}).filter((field) => !["scheduleAt", "address", "customerAddressId", "amount", "notes"].includes(field));
     if (unknownFields.length) return res.status(400).json(new ApiError(400, "Unsupported booking fields", unknownFields));
-    const scheduledDate = new Date(scheduleAt);
-    if (!scheduleAt || Number.isNaN(scheduledDate.getTime())) return res.status(400).json(new ApiError(400, "A valid scheduleAt date is required", []));
-    if (Boolean(address) === Boolean(customerAddressId)) return res.status(400).json(new ApiError(400, "Provide either address text or customerAddressId", []));
-    if (address !== undefined && !(customerAddressId && address === "") && (typeof address !== "string" || !address.trim() || address.trim().length > 500)) return res.status(400).json(new ApiError(400, "Service address must contain 1–500 characters", []));
+    const scheduledDate = scheduleAt ? new Date(scheduleAt) : undefined;
+    if (scheduleAt && Number.isNaN(scheduledDate.getTime())) return res.status(400).json(new ApiError(400, "A valid scheduleAt date is required", []));
+    if (address && customerAddressId) return res.status(400).json(new ApiError(400, "Provide either address text or customerAddressId, not both", []));
+    if (address !== undefined && address !== "" && (typeof address !== "string" || !address.trim() || address.trim().length > 500)) return res.status(400).json(new ApiError(400, "Service address must contain 1–500 characters", []));
     if (customerAddressId && !isValidId(customerAddressId)) return res.status(400).json(new ApiError(400, "Invalid customerAddressId", []));
     if (amount !== undefined && (!Number.isFinite(Number(amount)) || Number(amount) < 0)) return res.status(400).json(new ApiError(400, "Amount must be a non-negative number", []));
     if (notes !== undefined && (typeof notes !== "string" || notes.trim().length > 2000)) return res.status(400).json(new ApiError(400, "notes must be text with at most 2000 characters", []));
@@ -169,9 +169,9 @@ const createBookingFromLead = async (req, res) => {
             category: category._id,
             service: service._id,
             servicename: service.servicename,
-            address: serviceAddress,
+            address: serviceAddress || undefined,
             customerAddressId: customerAddressId ?? null,
-            scheduleAt: scheduledDate,
+            ...(scheduledDate ? { scheduleAt: scheduledDate } : {}),
             baseAmount: startingAmount,
             amount: startingAmount,
             notes,
@@ -332,6 +332,9 @@ const assignBooking = async (req, res) => {
         }
         if (String(booking.assignedTo) === String(employee._id)) {
             return res.status(409).json(new ApiError(409, "This employee is already assigned to the booking", []));
+        }
+        if (!booking.scheduleAt || !booking.address?.trim()) {
+            return res.status(409).json(new ApiError(409, "Add the booking schedule and service address before assigning an employee", []));
         }
         const service = await Service.findById(booking.service).select("durationMinutes");
         await assertEmployeeAvailableForBooking({
