@@ -179,14 +179,11 @@ Every booking route requires an authenticated admin or manager. Employees use th
 
 ```json
 {
-  "scheduleAt": "2026-12-20T10:30:00+05:30",
-  "address": "Flat 12, Sector 21, Noida",
-  "amount": 1500,
-  "notes": "Call on arrival"
+  "notes": "Customer will confirm a convenient appointment time"
 }
 ```
 
-The lead must have status `confirmed`. Category and service are taken from the lead. The API resolves the customer by normalized phone and email, rejects conflicting contact matches, and links the lead and booking into customer history. A lead can only be converted once. The booking starts as `pending`; an admin/manager confirms it before assigning an employee. `scheduleAt` and either `address` or the customer's `customerAddressId` are required; `amount` defaults to the selected service's starting price (or `0`), and `notes` is optional.
+The lead must have status `confirmed`. Category and service are taken from the lead. The API resolves the customer by normalized phone and email, rejects conflicting contact matches, and links the lead and booking into customer history. A lead can only be converted once. The booking starts as `pending`; `scheduleAt` and the service address (`address` or the customer's `customerAddressId`) may be omitted during conversion and added later with `PATCH /api/v1/bookings/:id`. An employee cannot be assigned until both are set. If supplied, `scheduleAt` must be valid and only one address field may be provided. `amount` defaults to the selected service's starting price (or `0`), and `notes` is optional.
 
 ### Create a direct-call booking
 
@@ -201,13 +198,24 @@ The lead must have status `confirmed`. Category and service are taken from the l
   "category": "<categoryObjectId>",
   "service": "<serviceObjectId>",
   "scheduleAt": "2026-12-20T10:30:00+05:30",
-  "address": "22 Park Street, Noida",
+  "address": {
+    "label": "home",
+    "line": "22 Park Street",
+    "line2": "Flat 4B",
+    "area": "Sector 18",
+    "city": "Noida",
+    "state": "Uttar Pradesh",
+    "pincode": "201301",
+    "country": "India",
+    "landmark": "Near City Centre",
+    "instructions": "Call on arrival"
+  },
   "amount": 1200,
   "notes": "Customer called directly"
 }
 ```
 
-Customer `firstName` and `phone`, plus `category`, `service`, `scheduleAt`, and either `address` or `customerAddressId`, are required. Email is optional for phone callers. A saved address ID must belong to the resolved customer. The service must be active and belong to the selected active category. If omitted, `amount` uses the service starting price when available, otherwise `0`.
+Customer `firstName` and `phone`, plus `category`, `service`, `scheduleAt`, and either a complete `address` object or a saved `customerAddressId`, are required. A new structured address must include `line`, `area`, `city`, `state`, and `pincode`; it is saved on the resolved customer (or reuses an identical saved address), and its ID plus a readable address snapshot are stored on the booking. Email is optional for phone callers. A saved address ID must belong to the resolved customer. The service must be active and belong to the selected active category. If omitted, `amount` uses the service starting price when available, otherwise `0`.
 
 Direct-call bookings also start as `pending`. Confirm with `POST /api/v1/bookings/:id/confirm`; an optional note can be supplied:
 

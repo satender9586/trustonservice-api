@@ -14,6 +14,26 @@ const { assertEmployeeAvailableForBooking } = require("../services/employee.serv
 const { recordEmployeeStat, refreshEmployeeAvailability } = require("../services/employee-stats.service");
 
 const bookingStatuses = new Set(["pending", "confirmed", "assigned", "accepted", "on_the_way", "inprogress", "completed", "cancelled", "closed"]);
+const bookingAddressFields = ["label", "name", "phone", "line", "line2", "area", "city", "state", "pincode", "country", "landmark", "instructions"];
+const validateBookingAddress = (address) => {
+    if (!address || typeof address !== "object" || Array.isArray(address)) return "address must be a complete address object";
+    const unknown = Object.keys(address).filter((field) => !bookingAddressFields.includes(field));
+    if (unknown.length) return `Unsupported address fields: ${unknown.join(", ")}`;
+    for (const [field, min, max] of [["line", 3, 250], ["area", 2, 120], ["city", 2, 100], ["state", 2, 100], ["pincode", 2, 20], ["country", 2, 80]]) {
+        if (typeof address[field] !== "string" || address[field].trim().length < min || address[field].trim().length > max) return `${field} must contain ${min}–${max} characters`;
+    }
+    for (const [field, max] of Object.entries({ name: 80, phone: 40, line2: 250, country: 80, landmark: 150, instructions: 500 })) {
+        if (address[field] !== undefined && (typeof address[field] !== "string" || address[field].trim().length > max)) return `${field} must be text with at most ${max} characters`;
+    }
+    if (address.label !== undefined && !["home", "office", "other"].includes(address.label)) return "label must be home, office, or other";
+    if (address.phone && address.phone.replace(/\D/g, "").length < 7) return "address.phone must contain at least 7 digits";
+    if (addressSnapshot(address).length > 500) return "The complete service address must be 500 characters or fewer";
+    return null;
+};
+const addressIdentity = (address) => [address.line, address.line2, address.area, address.city, address.state, address.pincode]
+    .map((part) => String(part ?? "").trim().toLowerCase().replace(/\s+/g, " ")).join("|");
+const addressSnapshot = (address) => [address.line, address.line2, address.area, address.city, address.state, address.pincode, address.country, address.landmark && `Landmark: ${address.landmark}`, address.instructions && `Instructions: ${address.instructions}`]
+    .filter(Boolean).join(", ");
 const confirmBooking = async (req, res) => {
     if (!isValidId(req.params.id)) return res.status(400).json(new ApiError(400, "Invalid booking id", []));
     const body = req.body ?? {};
@@ -216,10 +236,13 @@ const createBooking = async (req, res) => {
     if (![firstName, phone, body.category, body.service].every((value) => typeof value === "string" && value.trim())) {
         return res.status(400).json(new ApiError(400, "Customer name and phone, category, and service are required", []));
     }
-    const hasAddressText = typeof body.address === "string" && Boolean(body.address.trim());
+    const hasAddressObject = body.address !== undefined;
     const hasSavedAddress = Boolean(body.customerAddressId);
-    if (hasAddressText === hasSavedAddress) return res.status(400).json(new ApiError(400, "Provide either address text or customerAddressId", []));
-    if (body.address !== undefined && !(body.customerAddressId && body.address === "") && (typeof body.address !== "string" || !body.address.trim() || body.address.trim().length > 500)) return res.status(400).json(new ApiError(400, "Service address must contain 1–500 characters", []));
+    if (hasAddressObject === hasSavedAddress) return res.status(400).json(new ApiError(400, "Provide either a complete address object or customerAddressId", []));
+    if (hasAddressObject) {
+        const addressError = validateBookingAddress(body.address);
+        if (addressError) return res.status(400).json(new ApiError(400, addressError, []));
+    }
     if (body.customerAddressId && !isValidId(body.customerAddressId)) return res.status(400).json(new ApiError(400, "Invalid customerAddressId", []));
     if (email !== undefined && (typeof email !== "string" || (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())))) return res.status(400).json(new ApiError(400, "Customer email must be valid when provided", []));
     if (Object.keys(customerInput).some((key) => !["firstName", "lastname", "email", "phone"].includes(key))) return res.status(400).json(new ApiError(400, "Unsupported customer fields", Object.keys(customerInput).filter((key) => !["firstName", "lastname", "email", "phone"].includes(key))));
@@ -231,6 +254,8 @@ const createBooking = async (req, res) => {
 
     let newCustomerId;
     let newBookingId;
+    let newAddressId;
+    let resolvedCustomerId;
     try {
         const [category, service] = await Promise.all([Category.findById(body.category), Service.findById(body.service)]);
         if (!category || !category.isActive || category.isDeleted) return res.status(400).json(new ApiError(400, "Category is unavailable", []));
@@ -240,19 +265,27 @@ const createBooking = async (req, res) => {
 
         const resolved = await customerService.resolveCustomer({ firstName, lastname, email: email?.trim().toLowerCase(), phone, source: "phone", actorId: req.user.id, returnMeta: true });
         const customer = resolved.customer;
+        resolvedCustomerId = customer._id;
         if (resolved.created) newCustomerId = customer._id;
-        let serviceAddress = body.address?.trim();
+        let savedAddress;
         if (body.customerAddressId) {
-            const savedAddress = await customerService.getCustomerAddress(customer._id, body.customerAddressId);
-            serviceAddress = savedAddress.address?.trim() || [savedAddress.line, savedAddress.line2, savedAddress.area, savedAddress.city, savedAddress.state, savedAddress.pincode].filter(Boolean).join(", ");
+            savedAddress = await customerService.getCustomerAddress(customer._id, body.customerAddressId);
+        } else {
+            const duplicate = customer.address.find((entry) => !entry.isDeleted && addressIdentity(entry) === addressIdentity(body.address));
+            if (duplicate) savedAddress = duplicate;
+            else {
+                savedAddress = await customerService.addCustomerAddress(customer._id, body.address, req.user.id);
+                newAddressId = savedAddress._id;
+            }
         }
+        const serviceAddress = addressSnapshot(savedAddress);
         const booking = await Booking.create({
             customer: customer._id,
             category: category._id,
             service: service._id,
             servicename: service.servicename,
             address: serviceAddress,
-            customerAddressId: body.customerAddressId ?? null,
+            customerAddressId: savedAddress._id,
             scheduleAt,
             baseAmount: startingAmount,
             amount: startingAmount,
@@ -267,6 +300,7 @@ const createBooking = async (req, res) => {
             if (failedBooking?.customer) await Customer.updateOne({ _id: failedBooking.customer }, { $pull: { allbookings: failedBooking._id } }).catch(() => {});
         }
         if (newCustomerId) await Customer.findByIdAndDelete(newCustomerId).catch(() => {});
+        else if (newAddressId && resolvedCustomerId) await customerService.deleteCustomerAddress(resolvedCustomerId, newAddressId, req.user.id).catch(() => {});
         return sendError(res, error, "Failed to create booking");
     }
 };

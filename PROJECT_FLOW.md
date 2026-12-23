@@ -44,8 +44,8 @@ The canonical design uses lead states `new → follow_up → converted/lost`. Th
 1. Create a lead through `POST /api/v1/leads/create-lead`.
 2. Staff update its status through `PATCH /api/v1/leads/:id/status` with a required note. Set status to `confirmed` when ready to book.
 3. The booking panel loads `GET /api/v1/bookings/eligible-leads` to show confirmed leads without bookings.
-4. Convert one with `POST /api/v1/bookings/from-lead/:leadId`, providing the schedule and service address. The API reuses or creates the customer and links the booking to the lead.
-5. Direct phone calls can create a booking with `POST /api/v1/bookings` and customer details in the same request.
+4. Convert one with `POST /api/v1/bookings/from-lead/:leadId`. Schedule and service address are optional at conversion and can be added to the pending booking afterward. The API reuses or creates the customer and links the booking to the lead; employee assignment requires both schedule and address.
+5. Direct phone calls can create a booking with `POST /api/v1/bookings` and customer details in the same request. A complete address is saved to the customer profile and the booking references that saved address.
 6. An admin/manager confirms the pending booking with `POST /api/v1/bookings/:id/confirm`, then assigns an employee.
 7. The assigned employee sees that booking in `/api/v1/employee/jobs`, accepts or rejects it, and updates its work status. Rejection returns it to `confirmed` for reassignment.
 8. After completion, the customer can submit a complaint using the booking number and registered phone. The complaint is linked into booking and customer histories; the completed booking remains the record of the original service.
